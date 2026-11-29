@@ -2,16 +2,16 @@
 // kør kommando for at teste: docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/alternative.js
 const m = db.getSiblingDB("mobility");
 
-/*
+
 // Henter alle fixture-dokumenter.
 const journeys = m.journey_search.find({
     _id: /^LAB05:/
 }).toArray();
-*/
+
 
 
 // Gennemgår alle journey-dokumenter.
-/*
+
 for (const journey of journeys) {
 
     // Gennemgår hver afgang i dokumentet.
@@ -40,7 +40,7 @@ for (const journey of journeys) {
         m.journey_search_by_trip.insertOne(trip);
     }
 }
-*/
+printjson(m.journey_search_by_trip.countDocuments({}));
 
 // Viser antallet af dokumenter i den nye collection.
 /*
@@ -56,7 +56,7 @@ printjson(
 );
 */
 
-
+/*
 function search(cityId, fromStopId, toStopId, start, end) {
 
     // Validerer input.
@@ -98,6 +98,8 @@ function search(cityId, fromStopId, toStopId, start, end) {
         }
     ).sort({ departureUtc: 1 }).toArray();
 }
+*/
+ 
 /*
 {
     const start = ISODate("2026-10-02T06:00:00Z");
@@ -143,7 +145,7 @@ function search(cityId, fromStopId, toStopId, start, end) {
 }
 */
 
-
+/*
 // Annullerer alle dokumenter med det angivne tripId.
 printjson(
     m.journey_search_by_trip.updateMany(
@@ -180,3 +182,4 @@ printjson(
     print("Norreport -> Central:");
     printjson(search("CPH", "STOP-NORREPORT", "STOP-CENTRAL", start, end));
 }
+*/
