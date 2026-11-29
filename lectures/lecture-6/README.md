@@ -29,13 +29,54 @@ docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
 
 | Kommando | Kategori | Beskrivelse |
 |---|---|---|
-| `PING` | Forbindelse | Kontrollerer forbindelsen til Redis og returnerer PONG. |
-| `SET` | Skrivning | Gemmer en værdi under en angivet nøgle. |
-| `GET` | Læsning | Henter værdien for en angivet nøgle. Returnerer nil, hvis nøglen ikke eksisterer. |
-| `EX` | Udløb | Argument til SET, der angiver nøglens levetid i sekunder. |
+| `PING` | Forbindelse | Kontrollerer, om Redis-serveren er tilgængelig. Returnerer PONG. |
+| `SET` | Skrivning | Opretter eller overskriver værdien for en nøgle. |
+| `GET` | Læsning | Henter værdien for en nøgle. Returnerer nil, hvis nøglen ikke eksisterer. |
+| `DEL` | Sletning | Sletter en eller flere nøgler og returnerer antallet af slettede nøgler. |
+| `EX` | Argument | Anvendes sammen med SET til at angive nøglens levetid i sekunder. |
 | `TTL` | Udløb | Returnerer nøglens resterende levetid i sekunder. |
-| `DEL` | Sletning | Sletter en eller flere angivne nøgler. |
-| `exit` | Kommandolinje | Afslutter Redis CLI. |
+| `PTTL` | Udløb | Returnerer nøglens resterende levetid i millisekunder. |
+| `EXPIRE` | Udløb | Angiver eller ændrer levetiden for en eksisterende nøgle i sekunder. |
+| `EXISTS` | Validering | Kontrollerer, om en eller flere nøgler eksisterer. Returnerer antallet af eksisterende nøgler. |
+| `DECR` | Skrivning | Reducerer en heltalsværdi med 1 og returnerer den nye værdi. |
+| `EVAL` | Scripting | Udfører et Lua-script atomisk på Redis-serveren. |
+| `--eval` | CLI-argument | Anvendes med redis-cli til at indlæse og udføre et Lua-script fra en fil. |
+| `exit` | CLI-kommando | Afslutter den interaktive Redis CLI-session. |
+
+## Redis-funktioner i C# (StackExchange.Redis)
+
+| Funktion | Beskrivelse |
+|---|---|
+| `ConfigurationOptions.Parse()` | Opretter en Redis-konfiguration ud fra en forbindelsesstreng. |
+| `ConnectionMultiplexer.ConnectAsync()` | Opretter asynkront en forbindelse til Redis-serveren. |
+| `GetDatabase()` | Returnerer et IDatabase-objekt til udførelse af Redis-operationer. |
+| `StringSetAsync()` | Opretter eller overskriver asynkront en Redis-værdi med mulighed for at angive en TTL. |
+| `StringGetAsync()` | Henter asynkront værdien for en Redis-nøgle. |
+| `KeyDeleteAsync()` | Sletter asynkront en Redis-nøgle. |
+| `KeyExpireAsync()` | Angiver eller ændrer asynkront udløbstiden for en Redis-nøgle. |
+| `KeyExistsAsync()` | Kontrollerer asynkront, om en Redis-nøgle eksisterer. |
+| `KeyTimeToLiveAsync()` | Henter asynkront en Redis-nøgles resterende levetid som en nullable TimeSpan. |
+| `ScriptEvaluateAsync()` | Sender et Lua-script til Redis til atomisk udførelse. |
+
+## Redis-typer og properties i C#
+
+| Type / property | Beskrivelse |
+|---|---|
+| `IDatabase` | Interface til udførelse af operationer mod en Redis-database. |
+| `ConnectionMultiplexer` | Håndterer og genbruger forbindelser til Redis-serveren. |
+| `ConfigurationOptions` | Indeholder konfigurationsindstillinger for Redis-forbindelsen. |
+| `RedisKey` | Repræsenterer en Redis-nøgle. |
+| `RedisValue` | Repræsenterer en værdi i Redis. |
+| `RedisValue.Null` | Repræsenterer en manglende Redis-værdi. |
+| `RedisResult` | Repræsenterer resultatet af en Redis-operation. |
+| `RedisException` | Basistype for Redis-relaterede exceptions. |
+| `RedisServerException` | Exception, der anvendes, når Redis-serveren returnerer en fejl. |
+| `IsNull` | Kontrollerer, om en RedisValue repræsenterer en manglende værdi. |
+| `HasValue` | Kontrollerer, om en RedisValue hverken er null eller tom. |
+| `AbortOnConnectFail` | Angiver, om oprettelsen af forbindelsen skal fejle, hvis Redis ikke er tilgængelig ved opstart. |
+| `ConnectTimeout` | Angiver timeout for etablering af forbindelsen i millisekunder. |
+| `AsyncTimeout` | Angiver timeout for asynkrone Redis-operationer i millisekunder. |
+| `ConnectRetry` | Angiver antallet af gentagelsesforsøg ved etablering af forbindelsen. |
 
 ### TTL-returværdier
 
@@ -84,6 +125,33 @@ docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
 | `ReadCache()` | Henter og validerer et cachet søgeresultat fra Redis. |
 | `FetchAndCache()` | Henter søgeresultatet fra MongoDB og gemmer det i Redis med en TTL. |
 | `TestConcurrentSearches()` | Tester samtidige søgninger med og uden beskyttelse mod cache stampede. |
+
+## Lua-funktioner
+
+| Funktion | Beskrivelse |
+|---|---|
+| `redis.call()` | Udfører en Redis-kommando fra et Lua-script og returnerer kommandoens resultat. |
+| `tonumber()` | Forsøger at konvertere en værdi til et tal. Returnerer nil, hvis konverteringen ikke lykkes. |
+
+## Lua-operatorer og syntaks
+
+| Operator / syntaks | Kategori | Beskrivelse |
+|---|---|---|
+| `local` | Deklaration | Deklarerer en lokal variabel. |
+| `KEYS` | Scriptargument | Indeholder Redis-nøglerne, som er sendt til scriptet. |
+| `KEYS[1]` | Indeksering | Tilgår den første Redis-nøgle, der er sendt til scriptet. |
+| `if ... then ... end` | Kontrolstruktur | Udfører kode, hvis en angivet betingelse er opfyldt. |
+| `not` | Logisk operator | Negerer en værdis logiske sandhedsværdi. |
+| `or` | Logisk operator | Anvendes til at kontrollere alternative betingelser. |
+| `=` | Tildeling | Tildeler en værdi til en variabel. |
+| `==` | Sammenligning | Kontrollerer, om to værdier er ens. |
+| `~=` | Sammenligning | Kontrollerer, om to værdier ikke er ens. |
+| `<` | Sammenligning | Kontrollerer, om en værdi er mindre end en anden. |
+| `%` | Aritmetisk operator | Beregner resten ved division. |
+| `return` | Kontrolstruktur | Afslutter en funktion eller et script og returnerer en værdi. |
+| `{err = "message"}` | Fejlrespons | Returnerer en Redis-fejl med den angivne fejlbesked. |
+| `--` | Kommentar | Angiver en enkeltlinjekommentar i Lua. |
+| `nil` | Datatype | Repræsenterer fraværet af en værdi. |
 
 ## Opgave 1 – Start Redis
 
@@ -3045,3 +3113,589 @@ det forventede søgeresultat.
 
 Både den obligatoriske og den valgfrie
 del af opgaven er gennemført og bestået.
+
+## Opgave 8 – Try a seat counter
+
+### Formål
+
+Formålet med opgaven er at undersøge, hvordan Redis
+kan anvendes til at opbevare og opdatere antallet
+af ledige sæder på en afgang.
+
+Der undersøges desuden, hvordan Lua-scripts kan
+anvendes til at udføre flere Redis-operationer
+atomisk og dermed forhindre race conditions.
+
+Opgaven anvender udelukkende Redis til
+opbevaring og opdatering af sædetællerne.
+
+PostgreSQL og MongoDB ændres ikke af testene.
+
+---
+
+### Implementering
+
+Følgende filer er oprettet:
+
+- database/redis/lecture06/decrement_if_positive.lua
+- database/redis/lecture06/CacheLab/SeatCounterTests.cs
+
+CacheLab.csproj er desuden udvidet, så Lua-scriptet
+automatisk kopieres til applikationens outputmappe.
+
+```xml
+<ItemGroup>
+    <None Include="../decrement_if_positive.lua"
+          Link="decrement_if_positive.lua"
+          CopyToOutputDirectory="PreserveNewest" />
+</ItemGroup>
+```
+
+Dette gør det muligt at indlæse Lua-scriptet fra
+C# uden at duplikere scriptets kode eller anvende
+en hardcodet absolut filsti.
+
+Alle praktiske testscenarier er implementeret som
+automatiserede integrationstests i C#.
+
+---
+
+### Separate sædetællere
+
+Der anvendes to Redis-nøgler:
+
+| Redis key | Ledige sæder | TTL |
+|---|---|---|
+| availability:LAB06:TRIP-ONE | 0 | 60 sekunder |
+| availability:LAB06:TRIP-TWO | 10 | 60 sekunder |
+
+Begge afgange kan tilhøre den samme rute og dato,
+men have forskellige antal ledige sæder.
+
+Derfor er det nødvendigt at kunne identificere
+den enkelte afgang i Redis-nøglen.
+
+Hvis nøglen udelukkende indeholdt route ID og dato,
+ville begge afgange anvende den samme nøgle.
+
+Den ene sædetæller ville dermed overskrive
+den anden.
+
+Ved at anvende et unikt trip ID kan hver afgang
+have sin egen sædetæller.
+
+### Forskellen mellem nul og en manglende værdi
+
+En gemt værdi på 0 betyder, at der er registreret
+nul ledige sæder på afgangen.
+
+En manglende Redis-nøgle betyder derimod, at
+antallet af ledige sæder er ukendt.
+
+Nøglen kan eksempelvis være udløbet eller
+blevet slettet.
+
+| Redis-værdi | Betydning |
+|---|---|
+| 10 | Ti registrerede ledige sæder |
+| 0 | Ingen registrerede ledige sæder |
+| nil | Antallet af ledige sæder er ukendt |
+
+En manglende værdi må derfor ikke automatisk
+fortolkes som nul.
+
+I C# anvendes RedisValue.IsNull til at skelne
+mellem en manglende værdi og en eksisterende værdi.
+
+```csharp
+!first.IsNull && (int)first == 0
+```
+
+Denne betingelse sikrer, at værdien eksisterer
+og samtidig er lig med nul.
+
+---
+
+### Lua-script
+
+Følgende script er implementeret i
+decrement_if_positive.lua:
+
+```lua
+-- Henter den aktuelle sædetæller fra Redis.
+-- KEYS[1] er den første nøgle, der sendes som argument til scriptet.
+local value = redis.call('GET', KEYS[1])
+
+-- Kontrollerer, om nøglen eksisterer.
+-- Hvis nøglen mangler, er antallet af ledige sæder ukendt.
+if not value then
+    return {err = 'availability unknown'}
+end
+
+-- Konverterer værdien fra Redis til et tal.
+local current = tonumber(value)
+
+-- Validerer, at værdien er et gyldigt antal ledige sæder.
+-- not current: Værdien kunne ikke konverteres til et tal.
+-- current < 0: Antallet af ledige sæder må ikke være negativt.
+-- current % 1 ~= 0: Værdien skal være et heltal.
+if not current or current < 0 or current % 1 ~= 0 then
+    return {err = 'invalid availability'}
+end
+
+-- Hvis der ikke er flere ledige sæder, returneres -1.
+-- Den gemte værdi i Redis forbliver uændret.
+if current == 0 then
+    return -1
+end
+
+-- Reducerer antallet af ledige sæder med 1.
+-- Returnerer det nye antal ledige sæder.
+-- Nøglens eksisterende TTL bevares.
+return redis.call('DECR', KEYS[1])
+```
+
+Scriptet er baseret på opgavebeskrivelsen.
+Der er udelukkende tilføjet danske kommentarer
+og ændret formatering.
+
+### Scriptets forventede returværdier
+
+| Gemt værdi før kald | Returværdi | Gemt værdi efter kald |
+|---|---|---|
+| 10 | 9 | 9 |
+| 1 | 0 | 0 |
+| 0 | -1 | 0 |
+| -5 | invalid availability | -5 |
+| 2.5 | invalid availability | 2.5 |
+| hello | invalid availability | hello |
+| Manglende nøgle | availability unknown | Manglende nøgle |
+
+Returværdien -1 anvendes til at indikere,
+at der ikke er flere ledige sæder.
+
+Værdien -1 gemmes ikke i Redis.
+
+---
+
+### Atomicitet og race conditions
+
+GET og DECR er hver især atomiske Redis-operationer.
+
+Hvis de udføres som separate kommandoer,
+er kombinationen dog ikke atomisk.
+
+Hvis der kun er ét ledigt sæde, kan følgende
+situation opstå uden Lua-scriptet:
+
+| Trin | Forespørgsel A | Forespørgsel B | Redis-værdi |
+|---|---|---|---|
+| 1 | GET returnerer 1 | | 1 |
+| 2 | | GET returnerer 1 | 1 |
+| 3 | DECR returnerer 0 | | 0 |
+| 4 | | DECR returnerer -1 | -1 |
+
+Begge forespørgsler har registreret,
+at der var et ledigt sæde.
+
+Begge forespørgsler reducerer derfor tælleren,
+selvom der kun var ét sæde tilgængeligt.
+
+Dette er en race condition.
+
+Ved anvendelse af Lua-scriptet udføres kontrollen
+og nedskrivningen atomisk.
+
+Andre klienters Redis-kommandoer kan ikke ændre
+værdien mellem scriptets GET og DECR.
+
+Forløbet bliver derfor:
+
+| Trin | Forespørgsel A | Forespørgsel B | Redis-værdi |
+|---|---|---|---|
+| 1 | Script læser 1 | Afventer | 1 |
+| 2 | Script reducerer til 0 | Afventer | 0 |
+| 3 | Script returnerer 0 | | 0 |
+| 4 | | Script læser 0 | 0 |
+| 5 | | Script returnerer -1 | 0 |
+
+Dermed kan sædetælleren ikke reduceres til
+en negativ værdi gennem disse scriptkald.
+
+---
+
+### Udførelse af Lua-script fra C#
+
+Lua-scriptet indlæses fra applikationens outputmappe:
+
+```csharp
+var scriptPath = Path.Combine(
+    AppContext.BaseDirectory,
+    "decrement_if_positive.lua");
+
+var script = await File.ReadAllTextAsync(scriptPath);
+```
+
+Scriptet udføres derefter gennem StackExchange.Redis:
+
+```csharp
+var result = await cache.ScriptEvaluateAsync(
+    script, new RedisKey[] { TripOne });
+```
+
+RedisKey-arrayet indeholder de nøgler, som
+sendes til Lua-scriptet.
+
+Den første nøgle kan tilgås gennem KEYS[1].
+
+Når Lua-scriptet returnerer en Redis-fejl,
+kaster StackExchange.Redis en RedisServerException.
+
+Denne exception anvendes i testen til at
+verificere fejlbeskeden availability unknown.
+
+---
+
+### Forberedelse af testmiljø
+
+Alle terminalkommandoer udføres fra lecture-6-mappen.
+
+Start containerne:
+
+```powershell
+docker compose up -d
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps
+```
+
+Kontrollér Redis:
+
+```powershell
+docker compose exec -T redis redis-cli PING
+```
+
+Forventet resultat:
+
+```text
+PONG
+```
+
+Kontrollér eventuelt, at Lua-scriptet er
+tilgængeligt i Redis-containeren:
+
+```powershell
+docker compose exec -T redis ls /scripts/lecture06
+```
+
+Filen decrement_if_positive.lua skal fremgå.
+
+De automatiserede C#-tests indlæser dog scriptet
+fra applikationens outputmappe og ikke direkte
+fra Redis-containerens filsystem.
+
+### Aktivering af tests
+
+Alle tidligere testkald i Program.cs udkommenteres.
+
+Følgende tre testkald aktiveres:
+
+```csharp
+await SeatCounterTests.TestSeatCounters(cache);
+await SeatCounterTests.TestDecrement(cache);
+await SeatCounterTests.TestConcurrentDecrement(cache);
+```
+
+Testene udføres med:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Den almindelige morgensøgning udføres fortsat
+inden integrationstestene.
+
+Dens resultat indgår ikke i testresultaterne
+for sædetællerne.
+
+---
+
+### Test A – Separate sædetællere
+
+Testmetode:
+
+TestSeatCounters()
+
+Testen opretter to separate Redis-nøgler med
+værdierne 0 og 10.
+
+Begge værdier læses og valideres.
+
+Derefter slettes sædetælleren for TRIP-TWO,
+og begge værdier læses igen.
+
+Bekræftet terminalresultat:
+
+```text
+Test - Seat counters
+TRIP-ONE: 0
+TRIP-TWO: 10
+Passed: True
+
+TRIP-TWO deleted: True
+TRIP-ONE: 0
+TRIP-TWO missing: True
+Passed: True
+
+Seat counters bestået: True
+```
+
+| Kontrol | Forventet | Resultat |
+|---|---|---|
+| TRIP-ONE | 0 | 0 |
+| TRIP-TWO | 10 | 10 |
+| Sletning af TRIP-TWO | True | True |
+| TRIP-ONE efter sletning | 0 | 0 |
+| TRIP-TWO efter sletning | Manglende | Manglende |
+| Samlet test | True | True |
+
+Testen demonstrerer, at afgange kan have
+separate sædetællere, og at nul kan adskilles
+fra en manglende værdi.
+
+---
+
+### Test B – Atomisk nedskrivning
+
+Testmetode:
+
+TestDecrement()
+
+Testen opretter en sædetæller med ét ledigt sæde.
+
+Lua-scriptet udføres to gange, hvorefter
+den gemte værdi kontrolleres.
+
+Nøglen slettes derefter, og scriptet udføres igen.
+
+Faktisk terminaloutput:
+
+```text
+Test - Decrement if positive
+First result: 0
+Passed: True
+Second result: -1
+Passed: True
+Stored value: 0
+Passed: True
+Error: availability unknown
+Passed: True
+
+Decrement if positive bestået: True
+```
+
+| Kontrol | Forventet | Faktisk |
+|---|---|---|
+| Første scriptkald | 0 | 0 |
+| Andet scriptkald | -1 | -1 |
+| Gemt sædetæller | 0 | 0 |
+| Manglende nøgle | availability unknown | availability unknown |
+| Samlet test | True | True |
+
+Testen kontrollerer desuden, at Lua-scriptet
+ikke genopretter den slettede nøgle.
+
+---
+
+### Test C – Samtidige nedskrivninger
+
+Testmetode:
+
+TestConcurrentDecrement()
+
+Som supplement til opgavebeskrivelsen er der
+implementeret en samtidighedstest.
+
+Testen opretter en sædetæller med ét ledigt sæde.
+
+Derefter udføres ti samtidige forsøg på
+at reducere sædetælleren.
+
+```csharp
+var results = await Task.WhenAll(
+    Enumerable.Range(0, 10)
+        .Select(_ => cache.ScriptEvaluateAsync(
+            script, new RedisKey[] { TripOne })));
+```
+
+Antallet af succesfulde og afviste nedskrivninger
+beregnes ved hjælp af Count():
+
+```csharp
+var successful = results.Count(
+    result => (long)result == 0);
+
+var rejected = results.Count(
+    result => (long)result == -1);
+```
+
+Bekræftet terminalresultat:
+
+```text
+Test - Concurrent decrement
+Requests: 10
+Successful: 1
+Rejected: 9
+Stored value: 0
+
+Concurrent decrement bestået: True
+```
+
+| Kontrol | Forventet | Resultat |
+|---|---|---|
+| Forespørgsler | 10 | 10 |
+| Succesfulde nedskrivninger | 1 | 1 |
+| Afviste nedskrivninger | 9 | 9 |
+| Endelig sædetæller | 0 | 0 |
+| Samlet test | True | True |
+
+Testen demonstrerer, at kun én af de ti
+forespørgsler kan reducere sædetælleren,
+når der kun er ét ledigt sæde.
+
+De resterende ni forespørgsler afvises,
+uden at sædetælleren bliver negativ.
+
+---
+
+### Redis-tæller kontra billetkøb
+
+Lua-scriptet reserverer ikke et sæde i PostgreSQL,
+opretter ikke en billet og gennemfører ikke
+en betaling.
+
+Scriptet ændrer udelukkende en værdi i Redis.
+
+Et faktisk billetkøb kræver blandt andet:
+
+- Kontrol af den faktiske sædekapacitet.
+- Reservation af et sæde i PostgreSQL.
+- Oprettelse af en billet.
+- Gennemførelse og registrering af betaling.
+- Håndtering af fejl under købsprocessen.
+
+Selvom Lua-scriptet udføres atomisk i Redis,
+betyder dette ikke, at hele billetkøbet
+udføres atomisk.
+
+Hvis Redis-tælleren reduceres, men betalingen
+efterfølgende fejler, kan Redis angive,
+at der er færre ledige sæder, selvom der
+ikke er gennemført et billetkøb.
+
+Systemet skal derfor kunne håndtere fejlede
+reservationer og korrigere sædetælleren,
+hvis det er nødvendigt.
+
+PostgreSQL-transaktioner kan anvendes til at
+sikre atomicitet mellem relaterede operationer
+inden for PostgreSQL.
+
+En PostgreSQL-transaktion kan dog ikke
+automatisk rulle operationer i Redis eller
+eksterne betalingssystemer tilbage.
+
+Der kræves derfor yderligere koordinering
+for at sikre konsistens på tværs af systemerne.
+
+Redis-tælleren kan anvendes som en hurtig
+tilgængelighedskontrol, men den bør ikke
+alene betragtes som dokumentation for
+et gennemført billetkøb.
+
+---
+
+### Begrænsninger
+
+Testene anvender udelukkende Redis til
+opbevaring og opdatering af sædetællerne.
+
+Der er ikke implementeret integration mellem
+sædetællerne og PostgreSQL, MongoDB eller
+et betalingssystem.
+
+Scriptets håndtering af negative værdier,
+decimaltal og tekst er gennemgået teoretisk,
+men disse værdier er ikke testet praktisk.
+
+Lua-scriptet er bevaret fra opgavebeskrivelsen.
+Det er ikke udvidet til at håndtere alle
+mulige numeriske formater eller værdier
+uden for Redis' heltalsinterval.
+
+Samtidighedstesten er tilføjet som supplement
+til opgavebeskrivelsen.
+
+Testene anvender én Redis-instans og undersøger
+ikke distribuerede fejlscenarier.
+
+Redis er i dette testmiljø konfigureret uden
+persistens. Sædetællerne har desuden en TTL
+på 60 sekunder.
+
+De kan derfor ikke anvendes som permanent
+dokumentation for reservationer.
+
+---
+
+### Oprydning
+
+Alle tre integrationstests anvender finally-blokke
+til automatisk at slette deres testnøgler.
+
+Følgende nøgler fjernes:
+
+- availability:LAB06:TRIP-ONE
+- availability:LAB06:TRIP-TWO
+
+Efter gennemførelse af testene udkommenteres
+testkaldene i Program.cs:
+
+```csharp
+// await SeatCounterTests.TestSeatCounters(cache);
+// await SeatCounterTests.TestDecrement(cache);
+// await SeatCounterTests.TestConcurrentDecrement(cache);
+```
+
+PostgreSQL og MongoDB er ikke ændret af testene,
+og der er derfor ikke behov for at nulstille
+deres testdata.
+
+Den eksisterende Cache-Aside-implementering
+er ikke ændret i denne opgave.
+
+### Konklusion
+
+Opgaven demonstrerer, hvordan Redis kan anvendes
+til at opbevare separate sædetællere for
+forskellige afgange.
+
+Der er demonstreret en væsentlig forskel
+mellem en gemt værdi på nul og en manglende
+Redis-nøgle.
+
+Ved hjælp af et Lua-script udføres validering
+og nedskrivning af sædetælleren atomisk.
+
+Samtidighedstesten demonstrerer, at kun én
+af ti samtidige forespørgsler kan reducere
+tælleren, når der kun er ét ledigt sæde.
+
+En atomisk Redis-operation er dog ikke
+det samme som et gennemført billetkøb.
+
+Alle tre integrationstests er gennemført
+og bestået.
