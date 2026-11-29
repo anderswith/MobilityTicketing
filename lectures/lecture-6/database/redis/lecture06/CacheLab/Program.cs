@@ -21,7 +21,10 @@ var cache = redis.GetDatabase();
 
 // Opret vores cache wrapper med en TTL på 20 sekunder.
 var cachedSearch = new CachedJourneySearch(
-    source, cache, TimeSpan.FromSeconds(20));
+    source,
+    cache,
+    TimeSpan.FromSeconds(20),
+    preventStampede: true);
 
 // Udfør søgningen gennem vores cache wrapper.
 var stopwatch = Stopwatch.StartNew();
@@ -56,3 +59,10 @@ var stopwatch = Stopwatch.StartNew();
 //await CachedJourneySearchTests.TestExpiredResult(cache);
 //await CachedJourneySearchTests.Run(cache);
 //await CachedJourneySearchTests.TestCacheInvalidation(cache);
+//await CachedJourneySearchTests.TestConcurrentSearches(cache);
+await CachedJourneySearchTests.TestConcurrentSearches(
+    cache, preventStampede: false);
+
+// Tester med beskyttelse mod cache stampede.
+await CachedJourneySearchTests.TestConcurrentSearches(
+    cache, preventStampede: true);

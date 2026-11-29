@@ -1,104 +1,74 @@
 using System.Text.Json;
 using StackExchange.Redis;
 using MongoDB.Driver;
+using System.Collections.Concurrent;
 
 public sealed class CachedJourneySearch
 {
     private readonly MongoJourneySearch source;
     private readonly IDatabase cache;
     private readonly TimeSpan expiry;
+	private readonly bool preventStampede;
+	private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
 
     private readonly JsonSerializerOptions jsonOptions =
         new(JsonSerializerDefaults.Web);
 
     public CachedJourneySearch(
-        MongoJourneySearch source,
-        IDatabase cache,
-        TimeSpan expiry)
-    {
-        this.source = source;
-        this.cache = cache;
-        this.expiry = expiry;
-    }
+    MongoJourneySearch source,
+    IDatabase cache,
+    TimeSpan expiry,
+    bool preventStampede = false)
+		{
+    		this.source = source;
+    		this.cache = cache;
+    		this.expiry = expiry;
+    		this.preventStampede = preventStampede;
+		}
     //validering af cachede værdier
     public async Task<List<Journey>> Fetch(SearchRequest request)
+{
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
+
+    // Undersøger først, om resultatet allerede findes i Redis.
+    var cachedResult = await ReadCache(key);
+
+    if (cachedResult != null)
+        return cachedResult;
+
+    // Anvender den oprindelige løsning uden låsemekanisme.
+    if (!preventStampede)
+        return await FetchAndCache(request, key);
+
+    // Henter eller opretter en lås for den specifikke cache key.
+    var semaphore = locks.GetOrAdd(
+        key, _ => new SemaphoreSlim(1, 1));
+
+    // Venter på adgang til låsen.
+    await semaphore.WaitAsync();
+
+    try
     {
-        // Validér request og generér cache key.
-        var key = CacheKey.Build(
-            request.CityId,
-            request.FromStopId,
-            request.ToStopId,
-            request.Start,
-            request.End);
+        // Undersøger, om en anden forespørgsel har udfyldt cachen.
+        cachedResult = await ReadCache(key);
 
-        // Forsøg at hente resultatet fra Redis.
-        RedisValue cached = RedisValue.Null;
+        if (cachedResult != null)
+            return cachedResult;
 
-	try
-	{
-    	cached = await cache.StringGetAsync(key);
-	}
-			catch (RedisException)
-	{
-    	Console.WriteLine("cache unavailable");
-	}
-
-        if (cached.HasValue)
-        {
-            try
-            {
-                var result = JsonSerializer.Deserialize<CachedSearchResult>(
-                    cached.ToString(), jsonOptions);
-        
-                if (result != null && IsValid(result))
-                {
-                    Console.WriteLine("hit");
-                    return result.Items;
-                }
-        
-                Console.WriteLine("invalid");
-            }
-            catch (JsonException)
-            {
-                Console.WriteLine("invalid");
-            }
-        }
-
-        // Hent resultatet fra MongoDB ved cache miss.
-        Console.WriteLine("miss");
-
-        List<Journey> journeys;
-
-		try
-		{
-			journeys = await source.Fetch(request);		
-		}
-		catch (Exception ex) when (
-    		ex is MongoException or TimeoutException)
-		{
-    		throw new InvalidOperationException("search error", ex);
-		}
-
-        // Opret cacheobjektet.
-        var cacheEntry = new CachedSearchResult(
-            2,
-            DateTimeOffset.UtcNow,
-            journeys);
-
-        // Serialisér og gem resultatet i Redis.
-        var json = JsonSerializer.Serialize(cacheEntry, jsonOptions);
-
-    	try
-		{
-    		await cache.StringSetAsync(key, json, expiry);
-		}
-		catch (RedisException)
-		{
-    		Console.WriteLine("cache write failed");
-		}
-
-        return journeys;
+        // Henter resultatet fra MongoDB og gemmer det i Redis.
+        return await FetchAndCache(request, key);
     }
+    finally
+    {
+        // Frigiver altid låsen.
+        semaphore.Release();
+    }
+}
     
     private bool IsValid(CachedSearchResult? result)
     {
@@ -125,5 +95,74 @@ public sealed class CachedJourneySearch
             journey.Price >= 0 &&
             !string.IsNullOrWhiteSpace(journey.Currency));
     }
+private async Task<List<Journey>?> ReadCache(string key)
+{
+    RedisValue cached = RedisValue.Null;
+
+    try
+    {
+        cached = await cache.StringGetAsync(key);
+    }
+    catch (RedisException)
+    {
+        Console.WriteLine("cache unavailable");
+    }
+
+    if (!cached.IsNull)
+    {
+        try
+        {
+            var result = JsonSerializer.Deserialize<CachedSearchResult>(
+                cached.ToString(), jsonOptions);
+
+            if (result != null && IsValid(result))
+            {
+                Console.WriteLine("hit");
+                return result.Items;
+            }
+
+            Console.WriteLine("invalid");
+        }
+        catch (JsonException)
+        {
+            Console.WriteLine("invalid");
+        }
+    }
+
+    return null;
+}
+private async Task<List<Journey>> FetchAndCache(
+    SearchRequest request, string key)
+{
+    Console.WriteLine("miss");
+
+    List<Journey> journeys;
+
+    try
+    {
+        journeys = await source.Fetch(request);
+    }
+    catch (Exception ex) when (
+        ex is MongoException or TimeoutException)
+    {
+        throw new InvalidOperationException("search error", ex);
+    }
+
+    var cacheEntry = new CachedSearchResult(
+        2, DateTimeOffset.UtcNow, journeys);
+
+    var json = JsonSerializer.Serialize(cacheEntry, jsonOptions);
+
+    try
+    {
+        await cache.StringSetAsync(key, json, expiry);
+    }
+    catch (RedisException)
+    {
+        Console.WriteLine("cache write failed");
+    }
+
+    return journeys;
+}
 
 }

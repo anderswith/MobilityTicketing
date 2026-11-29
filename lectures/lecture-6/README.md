@@ -72,6 +72,18 @@ docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
 | `ArrayFilters` | Angiver betingelserne for, hvilke array-elementer en MongoDB-opdatering skal påvirke. |
 | `MatchedCount` | Returnerer antallet af dokumenter, som matchede opdateringens filter. |
 | `ModifiedCount` | Returnerer antallet af dokumenter, som faktisk blev ændret af opdateringen. |
+| `Task.WhenAll()` | Afventer, at alle angivne asynkrone operationer er gennemført. |
+| `Enumerable.Range()` | Genererer en sekvens af fortløbende heltal fra en angivet startværdi. |
+| `All()` | Kontrollerer, om alle elementer i en sekvens opfylder en angivet betingelse. |
+| `Stopwatch.Restart()` | Nulstiller og genstarter en eksisterende tidsmåling. |
+| `Interlocked.Increment()` | Forøger en variabel atomisk og forhindrer tabte opdateringer ved samtidige operationer. |
+| `Volatile.Read()` | Læser en variabel med hukommelsesgarantier, der er relevante ved samtidige operationer. |
+| `GetOrAdd()` | Returnerer en eksisterende værdi fra en ConcurrentDictionary eller tilføjer og returnerer en værdi, hvis nøglen ikke eksisterer. |
+| `WaitAsync()` | Afventer asynkront adgang til en SemaphoreSlim. |
+| `Release()` | Frigiver adgang til en SemaphoreSlim, så en anden ventende operation kan fortsætte. |
+| `ReadCache()` | Henter og validerer et cachet søgeresultat fra Redis. |
+| `FetchAndCache()` | Henter søgeresultatet fra MongoDB og gemmer det i Redis med en TTL. |
+| `TestConcurrentSearches()` | Tester samtidige søgninger med og uden beskyttelse mod cache stampede. |
 
 ## Opgave 1 – Start Redis
 
@@ -2411,3 +2423,625 @@ Fejltolerancen fungerer dermed som forventet,
 men svartiden under nedbrud udgør et potentielt
 område for fremtidig optimering.
 
+## Opgave 7 – Send several searches at once
+
+### Formål
+
+Formålet med opgaven er at undersøge, hvordan
+Cache-Aside-implementeringen håndterer flere samtidige
+forespørgsler efter det samme søgeresultat.
+
+Der undersøges, hvor mange MongoDB-kald der udføres,
+når flere forespørgsler samtidigt oplever et cache miss,
+og hvor mange kald der udføres, når resultatet
+allerede findes i Redis.
+
+Derudover implementeres den valgfrie del af opgaven,
+hvor duplikerede MongoDB-kald forsøges forhindret.
+
+---
+
+### Implementering af samtidige søgninger
+
+Der er oprettet en automatiseret integrationstest
+i CachedJourneySearchTests.cs:
+
+TestConcurrentSearches()
+
+Testen anvender en fælles instans af MongoJourneySearch
+og CachedJourneySearch til alle samtidige forespørgsler.
+
+Inden testen påbegyndes, slettes den specifikke
+cache key for morgensøgningen.
+
+Der anvendes følgende cache key:
+
+```text
+search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+```
+
+### Kunstig forsinkelse
+
+Den eksisterende DelayMilliseconds-property i
+MongoJourneySearch.cs anvendes til at tilføje en
+kunstig forsinkelse på 200 millisekunder.
+
+```csharp
+var source = new MongoJourneySearch
+{
+    DelayMilliseconds = 200
+};
+```
+
+Forsinkelsen øger sandsynligheden for, at alle
+forespørgsler når at undersøge Redis, inden den
+første forespørgsel har gemt sit resultat.
+
+Forsinkelsen gælder kun den MongoJourneySearch-instans,
+som anvendes i testen.
+
+### Samtidige forespørgsler
+
+Der anvendes Task.WhenAll til at udføre ti
+asynkrone søgninger samtidigt:
+
+```csharp
+var firstResults = await Task.WhenAll(
+    Enumerable.Range(0, 10)
+        .Select(_ => cachedSearch.Fetch(request)));
+```
+
+Task.WhenAll afventer, at alle søgeoperationer
+er gennemført.
+
+Der udføres to batches med ti forespørgsler i hver.
+
+Første batch udføres med en tom cache.
+
+Anden batch udføres umiddelbart efter første batch,
+inden den cachede værdis TTL på 20 sekunder udløber.
+
+### Optælling af MongoDB-kald
+
+MongoJourneySearch anvender:
+
+```csharp
+Interlocked.Increment(ref calls);
+```
+
+Dette sikrer, at tælleren opdateres atomisk,
+selvom flere samtidige forespørgsler forsøger
+at ændre værdien.
+
+Antallet af MongoDB-kald i anden batch beregnes
+som differencen mellem tællerens værdi før
+og efter batchen.
+
+```csharp
+var secondCalls = source.Calls - callsBefore;
+```
+
+Der anvendes Stopwatch til at måle den samlede
+søgetid for hver batch.
+
+---
+
+### Første test – Uden beskyttelse mod cache stampede
+
+Den oprindelige Cache-Aside-implementering blev
+først testet uden koordinering af samtidige
+forespørgsler.
+
+Faktiske testresultater:
+
+| Måling | Første batch | Anden batch |
+|---|---|---|
+| Forespørgsler | 10 | 10 |
+| Cache misses | 10 | 0 |
+| Cache hits | 0 | 10 |
+| MongoDB-kald | 10 | 0 |
+| Søgetid | 223 ms | 6 ms |
+| Testresultat | Bestået | Bestået |
+
+Alle ti forespørgsler i første batch hentede
+det samme søgeresultat fra MongoDB.
+
+I anden batch blev alle søgeresultater hentet
+fra Redis uden yderligere MongoDB-kald.
+
+---
+
+### Forklaring af cache stampede
+
+Cache stampede opstår, når flere samtidige
+forespørgsler oplever et cache miss og derfor
+forsøger at hente de samme data fra den
+underliggende database.
+
+I vores implementering kan følgende ske:
+
+1. Forespørgsel A undersøger Redis og får et cache miss.
+2. Forespørgsel B undersøger Redis og får et cache miss.
+3. Begge forespørgsler fortsætter til MongoDB.
+4. Begge forespørgsler henter det samme søgeresultat.
+5. Begge forespørgsler gemmer resultatet i Redis.
+
+Da ingen af forespørgslerne koordinerer deres arbejde,
+kan alle ti forespørgsler nå at registrere et cache miss,
+inden den første forespørgsel har udfyldt cachen.
+
+Selvom Redis-operationerne hver især udføres atomisk,
+er den samlede proces med at læse fra Redis,
+hente fra MongoDB og skrive til Redis ikke atomisk.
+
+Dette medfører unødvendige MongoDB-kald og kan
+skabe betydelig belastning på databasen ved mange
+samtidige forespørgsler.
+
+Problemet kan både opstå ved en tom cache og
+når en eksisterende cachet værdi udløber.
+
+---
+
+### Valgfri opgave – Forebyggelse af cache stampede
+
+For at reducere antallet af duplikerede MongoDB-kald
+er der implementeret en lokal låsemekanisme i
+CachedJourneySearch.cs.
+
+Løsningen anvender ConcurrentDictionary og
+SemaphoreSlim til at koordinere samtidige
+forespørgsler efter den samme cache key.
+
+```csharp
+private readonly bool preventStampede;
+
+private readonly ConcurrentDictionary<string, SemaphoreSlim>
+    locks = new();
+```
+
+ConcurrentDictionary anvendes til at opbevare
+en separat lås for hver cache key.
+
+Dette betyder, at søgninger efter forskellige
+rejser ikke behøver at vente på den samme lås.
+
+SemaphoreSlim oprettes med en initialCount
+og maxCount på 1.
+
+```csharp
+new SemaphoreSlim(1, 1)
+```
+
+Dermed kan kun én forespørgsel ad gangen få
+adgang til det beskyttede kodeområde for
+den pågældende cache key.
+
+### Refaktorering af CachedJourneySearch
+
+Den eksisterende Fetch-metode er opdelt i
+tre metoder med separate ansvarsområder.
+
+| Metode | Ansvar |
+|---|---|
+| Fetch() | Koordinering af søgning og låsemekanisme |
+| ReadCache() | Læsning og validering af cachede værdier |
+| FetchAndCache() | Hentning fra MongoDB og skrivning til Redis |
+
+Den eksisterende validering, TTL og fejlhåndtering
+er bevaret.
+
+Cache-læsningen anvender nu !cached.IsNull frem
+for cached.HasValue, så en eksisterende tom
+Redis-streng også behandles som ugyldig JSON.
+
+### Konfigurerbar låsemekanisme
+
+Constructoren i CachedJourneySearch er udvidet
+med en valgfri parameter:
+
+```csharp
+public CachedJourneySearch(
+    MongoJourneySearch source,
+    IDatabase cache,
+    TimeSpan expiry,
+    bool preventStampede = false)
+{
+    this.source = source;
+    this.cache = cache;
+    this.expiry = expiry;
+    this.preventStampede = preventStampede;
+}
+```
+
+Parameteren gør det muligt at teste løsningen
+både med og uden beskyttelse mod cache stampede.
+
+### Implementering af låsemekanismen
+
+Ved et cache miss hentes eller oprettes en
+SemaphoreSlim for den specifikke cache key:
+
+```csharp
+var semaphore = locks.GetOrAdd(
+    key, _ => new SemaphoreSlim(1, 1));
+```
+
+Forespørgslen afventer derefter adgang til låsen:
+
+```csharp
+await semaphore.WaitAsync();
+```
+
+Når forespørgslen har fået adgang, undersøges
+Redis igen, inden MongoDB kontaktes.
+
+```csharp
+try
+{
+    cachedResult = await ReadCache(key);
+
+    if (cachedResult != null)
+        return cachedResult;
+
+    return await FetchAndCache(request, key);
+}
+finally
+{
+    semaphore.Release();
+}
+```
+
+Finally-blokken sikrer, at låsen frigives,
+selvom der opstår en exception under søgningen.
+
+### Double-checked caching
+
+Redis undersøges både før og efter, at
+forespørgslen har fået adgang til låsen.
+
+Dette er nødvendigt, fordi en anden forespørgsel
+kan have udfyldt cachen, mens den aktuelle
+forespørgsel ventede på låsen.
+
+Forløbet kan eksempelvis være:
+
+1. Forespørgsel A oplever et cache miss.
+2. Forespørgsel B oplever et cache miss.
+3. Forespørgsel A får adgang til låsen.
+4. Forespørgsel B afventer adgang til låsen.
+5. Forespørgsel A undersøger Redis igen.
+6. Forespørgsel A henter resultatet fra MongoDB.
+7. Forespørgsel A gemmer resultatet i Redis.
+8. Forespørgsel A frigiver låsen.
+9. Forespørgsel B får adgang til låsen.
+10. Forespørgsel B undersøger Redis igen.
+11. Forespørgsel B får et cache hit.
+12. Forespørgsel B frigiver låsen og returnerer resultatet.
+
+Dermed behøver kun én forespørgsel at hente
+resultatet fra MongoDB.
+
+Uden det ekstra cache-opslag ville alle
+forespørgsler fortsat kontakte MongoDB,
+men de ville gøre det sekventielt.
+
+---
+
+### Regressionstest
+
+Efter refaktoreringen blev den oprindelige
+funktionalitet testet igen uden låsemekanismen.
+
+| Måling | Før refaktorering | Efter refaktorering |
+|---|---|---|
+| MongoDB-kald, første batch | 10 | 10 |
+| MongoDB-kald, anden batch | 0 | 0 |
+| Søgetid, første batch | 223 ms | 236 ms |
+| Søgetid, anden batch | 6 ms | 13 ms |
+| Testresultat | Bestået | Bestået |
+
+Regressionstesten viser, at den observerede
+adfærd ved samtidige søgninger er bevaret,
+når låsemekanismen er deaktiveret.
+
+---
+
+### Forberedelse af testmiljø
+
+Alle terminalkommandoer udføres fra lecture-6-mappen.
+
+Start containerne:
+
+```powershell
+docker compose up -d
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps
+```
+
+Kontrollér Redis:
+
+```powershell
+docker compose exec -T redis redis-cli PING
+```
+
+Forventet resultat:
+
+```text
+PONG
+```
+
+MongoDB skal indeholde de oprindelige testdata.
+
+Hvis testdata tidligere er blevet ændret, køres:
+
+```powershell
+docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
+```
+
+### Aktivering af integrationstest
+
+Alle tidligere testkald i Program.cs
+skal være udkommenteret.
+
+Følgende to testkald aktiveres:
+
+```csharp
+await CachedJourneySearchTests.TestConcurrentSearches(
+    cache, preventStampede: false);
+
+await CachedJourneySearchTests.TestConcurrentSearches(
+    cache, preventStampede: true);
+```
+
+Testmetoden sletter selv den relevante cache key
+inden hvert testscenarie.
+
+Udfør begge tests:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+---
+
+### Testresultater – Uden låsemekanisme
+
+Faktisk terminaloutput:
+
+```text
+Test - Concurrent searches
+Stampede prevention: False
+Cache key: search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+
+Første batch:
+miss
+miss
+miss
+miss
+miss
+miss
+miss
+miss
+miss
+miss
+Requests: 10
+MongoDB calls: 10
+Elapsed time: 234 ms
+Passed: True
+
+Anden batch:
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+Requests: 10
+MongoDB calls: 0
+Elapsed time: 6 ms
+Passed: True
+
+Samlede MongoDB-kald: 10
+Concurrent searches bestået: True
+```
+
+Alle ti forespørgsler i første batch oplevede
+et cache miss og kontaktede MongoDB.
+
+Alle ti forespørgsler i anden batch fik
+derimod et cache hit.
+
+---
+
+### Testresultater – Med låsemekanisme
+
+Faktisk terminaloutput:
+
+```text
+Test - Concurrent searches
+Stampede prevention: True
+Cache key: search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+
+Første batch:
+miss
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+Requests: 10
+MongoDB calls: 1
+Elapsed time: 211 ms
+Passed: True
+
+Anden batch:
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+Requests: 10
+MongoDB calls: 0
+Elapsed time: 1 ms
+Passed: True
+
+Samlede MongoDB-kald: 1
+Concurrent searches bestået: True
+```
+
+Kun én forespørgsel i første batch hentede
+søgeresultatet fra MongoDB.
+
+De resterende ni forespørgsler hentede
+resultatet fra Redis.
+
+Bemærk, at miss-loggen registreres i FetchAndCache().
+Den angiver derfor, at en forespørgsel fortsætter
+til MongoDB, og ikke nødvendigvis alle indledende
+cache misses.
+
+I anden batch blev alle søgeresultater hentet
+fra Redis uden yderligere MongoDB-kald.
+
+---
+
+### Sammenligning af testresultater
+
+| Måling | Uden låsemekanisme | Med låsemekanisme |
+|---|---|---|
+| Forespørgsler, første batch | 10 | 10 |
+| MongoDB-kald, første batch | 10 | 1 |
+| Søgetid, første batch | 234 ms | 211 ms |
+| Forespørgsler, anden batch | 10 | 10 |
+| MongoDB-kald, anden batch | 0 | 0 |
+| Søgetid, anden batch | 6 ms | 1 ms |
+| Samlede MongoDB-kald | 10 | 1 |
+| Testresultat | Bestået | Bestået |
+
+Antallet af MongoDB-kald er reduceret med:
+
+(10 - 1) / 10 * 100 = 90 %
+
+Søgetiden for første batch er reduceret med:
+
+(234 - 211) / 234 * 100 = ca. 9,8 %
+
+Den primære forbedring er reduktionen af
+databasebelastningen frem for søgetiden.
+
+De oprindelige MongoDB-kald blev udført samtidigt,
+og den kunstige forsinkelse på 200 ms anvendes
+fortsat i begge testscenarier.
+
+Målingerne er enkeltstående testresultater
+og kan ikke betragtes som en egentlig
+performancebenchmark.
+
+---
+
+### Begrænsninger ved implementeringen
+
+Låsemekanismen er lokal og deles kun mellem
+forespørgsler, som anvender den samme instans
+af CachedJourneySearch.
+
+Hvis applikationen skaleres horisontalt til flere
+instanser, vil hver instans have sine egne låse.
+
+En distribueret låsemekanisme eller anden
+koordineringsmekanisme kan derfor være nødvendig
+for at forhindre cache stampede på tværs af
+applikationsinstanser.
+
+ConcurrentDictionary vokser desuden med antallet
+af unikke cache keys, da låsene ikke automatisk
+fjernes.
+
+Dette er acceptabelt i det afgrænsede testmiljø,
+men kan medføre et stigende hukommelsesforbrug
+i en produktionsapplikation.
+
+Hvis Redis er utilgængelig, kan ventende
+forespørgsler fortsat ende med at kontakte
+MongoDB sekventielt, da det andet cache-opslag
+ikke kan hente et gyldigt resultat.
+
+Låsemekanismen løser heller ikke automatisk
+problemet med cache invalidation og samtidige
+databaseopdateringer fra opgave 5.
+
+Disse scenarier er ikke testet med den nye
+låsemekanisme.
+
+---
+
+### Oprydning
+
+Den kunstige forsinkelse fjernes automatisk
+efter hver test.
+
+Testens cache key slettes ligeledes automatisk.
+
+```csharp
+finally
+{
+    source.DelayMilliseconds = 0;
+    await cache.KeyDeleteAsync(key);
+}
+```
+
+Efter gennemførelse af testen udkommenteres
+begge testkald i Program.cs:
+
+```csharp
+// await CachedJourneySearchTests.TestConcurrentSearches(
+//     cache, preventStampede: false);
+
+// await CachedJourneySearchTests.TestConcurrentSearches(
+//     cache, preventStampede: true);
+```
+
+Den normale TTL på 20 sekunder er bevaret.
+
+MongoDB-testdata er ikke ændret under testen,
+og der er derfor ikke behov for at nulstille
+MongoDB efter opgaven.
+
+### Konklusion
+
+Testen demonstrerer, at en almindelig
+Cache-Aside-implementering kan medføre
+duplikerede databasekald ved samtidige
+forespørgsler efter de samme data.
+
+Ved at anvende en lås pr. cache key og et
+ekstra cache-opslag efter opnåelse af låsen
+kan disse duplikerede MongoDB-kald reduceres.
+
+Den implementerede løsning reducerede antallet
+af MongoDB-kald fra 10 til 1, svarende til
+en reduktion på 90 %.
+
+Alle forespørgsler returnerede fortsat
+det forventede søgeresultat.
+
+Både den obligatoriske og den valgfrie
+del af opgaven er gennemført og bestået.

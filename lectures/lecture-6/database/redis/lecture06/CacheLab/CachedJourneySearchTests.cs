@@ -480,4 +480,109 @@ public static async Task TestCacheInvalidation(IDatabase cache)
     }
 }
 
+public static async Task TestConcurrentSearches(
+    IDatabase cache, bool preventStampede = false)
+{
+    var source = new MongoJourneySearch
+    {
+        DelayMilliseconds = 200
+    };
+
+    var cachedSearch = new CachedJourneySearch(
+    source,
+    cache,
+    TimeSpan.FromSeconds(20),
+    preventStampede);
+
+    var request = new SearchRequest(
+        "CPH",
+        "STOP-NORREPORT",
+        "STOP-AIRPORT",
+        DateTimeOffset.Parse("2026-10-02T06:00:00Z"),
+        DateTimeOffset.Parse("2026-10-02T07:00:00Z"));
+
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
+
+    await cache.KeyDeleteAsync(key);
+
+    try
+    {
+        Console.WriteLine("\nTest - Concurrent searches");
+		Console.WriteLine($"Stampede prevention: {preventStampede}");
+		Console.WriteLine($"Cache key: {key}");
+
+        // Første batch med tom cache.
+        Console.WriteLine("\nFørste batch:");
+
+        var stopwatch = Stopwatch.StartNew();
+
+        var firstResults = await Task.WhenAll(
+            Enumerable.Range(0, 10)
+                .Select(_ => cachedSearch.Fetch(request)));
+
+        stopwatch.Stop();
+
+        var firstCalls = source.Calls;
+
+        // Kontrollerer antallet af MongoDB-kald afhængigt af låsemekanismen.
+var expectedCalls = preventStampede
+    ? firstCalls == 1
+    : firstCalls > 1 && firstCalls <= 10;
+
+var firstPassed =
+    expectedCalls &&
+    firstResults.All(result =>
+        result.Count == 1 &&
+        result[0].TripId == "LAB05-T-OK");
+
+        Console.WriteLine($"Requests: {firstResults.Length}");
+        Console.WriteLine($"MongoDB calls: {firstCalls}");
+        Console.WriteLine($"Elapsed time: {stopwatch.ElapsedMilliseconds} ms");
+        Console.WriteLine($"Passed: {firstPassed}");
+
+        // Anden batch med eksisterende cache.
+        Console.WriteLine("\nAnden batch:");
+
+        var callsBefore = source.Calls;
+
+        stopwatch.Restart();
+
+        var secondResults = await Task.WhenAll(
+            Enumerable.Range(0, 10)
+                .Select(_ => cachedSearch.Fetch(request)));
+
+        stopwatch.Stop();
+
+        var secondCalls = source.Calls - callsBefore;
+
+        var secondPassed =
+            secondCalls == 0 &&
+            secondResults.All(result =>
+                result.SequenceEqual(firstResults[0]));
+
+        Console.WriteLine($"Requests: {secondResults.Length}");
+        Console.WriteLine($"MongoDB calls: {secondCalls}");
+        Console.WriteLine($"Elapsed time: {stopwatch.ElapsedMilliseconds} ms");
+        Console.WriteLine($"Passed: {secondPassed}");
+
+        Console.WriteLine($"\nSamlede MongoDB-kald: {source.Calls}");
+
+        Console.WriteLine(
+            $"Concurrent searches bestået: {firstPassed && secondPassed}");
+    }
+    finally
+    {
+        // Fjerner den kunstige forsinkelse.
+        source.DelayMilliseconds = 0;
+
+        // Fjerner testens cache key.
+        await cache.KeyDeleteAsync(key);
+    }
+}
+
 }
