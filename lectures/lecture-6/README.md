@@ -65,6 +65,13 @@ docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
 | `EXPIRE` | Udløb | Ændrer en eksisterende nøgles resterende levetid angivet i sekunder. |
 | `EXISTS` | Læsning | Kontrollerer, om en eller flere nøgler eksisterer. |
 | `PTTL` | Læsning | Returnerer en nøgles resterende levetid i millisekunder. Returnerer -1 uden udløbstid og -2, hvis nøglen ikke eksisterer. |
+| `TimeSpan.FromMinutes()` | Opretter et TimeSpan ud fra et angivet antal minutter. |
+| `UpdateManyAsync()` | Opdaterer asynkront alle MongoDB-dokumenter, som matcher det angivne filter. |
+| `BsonDocumentArrayFilterDefinition<T>()` | Definerer et filter for de array-elementer, der skal opdateres i et MongoDB-dokument. |
+| `CancelTrip()` | Annullerer alle forekomster af et angivet trip ID i MongoDB-søgemodellen. |
+| `ArrayFilters` | Angiver betingelserne for, hvilke array-elementer en MongoDB-opdatering skal påvirke. |
+| `MatchedCount` | Returnerer antallet af dokumenter, som matchede opdateringens filter. |
+| `ModifiedCount` | Returnerer antallet af dokumenter, som faktisk blev ændret af opdateringen. |
 
 ## Opgave 1 – Start Redis
 
@@ -1558,4 +1565,849 @@ Testene verificerer, at:
 Automatiseringen gør testene reproducerbare og reducerer
 behovet for manuel indsættelse, sletning og ændring af
 cachede værdier gennem Redis CLI.
+
+## Opgave 5 – Cache invalidation
+
+### Formål
+
+Formålet med opgaven er at undersøge, hvordan ændringer
+i MongoDB kan medføre forældede søgeresultater i Redis,
+og hvordan cache invalidation kan anvendes til at fjerne
+disse resultater.
+
+Opgaven demonstrerer desuden, at cache invalidation ikke
+nødvendigvis garanterer konsistens mellem MongoDB og Redis.
+
+### Implementering
+
+Der er oprettet en ny klasse:
+
+- MongoJourneyUpdate.cs
+
+Derudover er CachedJourneySearchTests.cs blevet udvidet
+med følgende testmetode:
+
+- TestCacheInvalidation()
+
+MongoJourneyUpdate indeholder metoden CancelTrip(),
+som annullerer alle forekomster af et angivet trip ID
+i MongoDB-collectionen journey_search.
+
+Opdateringen genbruger logikken fra lecture 5, opgave 4,
+hvor updateMany, $set og arrayFilters blev anvendt
+til at opdatere duplikerede afgange.
+
+Opdateringen er denne gang implementeret i C#,
+så den kan anvendes direkte i integrationstesten.
+
+Den eksisterende MongoJourneySearch og Cache-Aside-
+implementering er ikke ændret.
+
+### Anvendt cache key
+
+Testen anvender morgensøgningen mellem 06:00 og 07:00 UTC.
+
+```text
+search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+```
+
+| Parameter | Værdi |
+|---|---|
+| CityId | CPH |
+| FromStopId | STOP-NORREPORT |
+| ToStopId | STOP-AIRPORT |
+| Dato | 2026-10-02 |
+| Start | 06:00 UTC |
+| End | 07:00 UTC |
+| Trip ID | LAB05-T-OK |
+| Midlertidig TTL | 300 sekunder |
+| Normal TTL | 20 sekunder |
+
+Den midlertidige TTL på fem minutter anvendes udelukkende
+i testmetoden:
+
+```csharp
+var cachedSearch = new CachedJourneySearch(
+    source, cache, TimeSpan.FromMinutes(5));
+```
+
+Dette sikrer, at det cachede resultat ikke forventes
+at udløbe under testens gennemførelse.
+
+---
+
+### Forberedelse af testmiljø
+
+Alle terminalkommandoer udføres fra lecture-6-mappen.
+
+Start Docker-containerne:
+
+```powershell
+docker compose up -d
+```
+
+Kontrollér, at containerne kører:
+
+```powershell
+docker compose ps
+```
+
+Nulstil MongoDB-testdata:
+
+```powershell
+docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
+```
+
+Nulstillingen sikrer, at LAB05-T-OK har sin oprindelige
+status, Scheduled, inden testen udføres.
+
+Den specifikke cache key slettes automatisk i testmetoden
+inden første testsøgning.
+
+### Aktivering af testen
+
+Aktivér TestCacheInvalidation() nederst i Program.cs,
+og udkommentér de øvrige testkald:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.Run(cache);
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+
+await CachedJourneySearchTests.TestCacheInvalidation(cache);
+```
+
+Kør applikationen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Den almindelige rejsesøgning i Program.cs udføres inden
+integrationstesten, men indgår ikke i testresultaterne.
+
+---
+
+### Testforløb
+
+#### 1. Cache morgensøgningen
+
+Testmetoden sletter morgensøgningens cache key
+og udfører derefter søgningen.
+
+Da nøglen ikke eksisterer i Redis, opstår et cache miss.
+
+Applikationen henter LAB05-T-OK fra MongoDB og gemmer
+resultatet i Redis med en TTL på fem minutter.
+
+Faktisk terminaloutput:
+
+```text
+Søgning før annullering:
+miss
+Cache key: search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+Data source: MongoDB
+Trip IDs: [LAB05-T-OK]
+MongoDB calls: 1
+Elapsed time: 2 ms
+Passed: True
+```
+
+#### 2. Annullér afgangen i MongoDB
+
+Alle forekomster af LAB05-T-OK annulleres gennem
+MongoJourneyUpdate.CancelTrip().
+
+```csharp
+var updateResult = await updater.CancelTrip("LAB05-T-OK");
+```
+
+Metoden anvender UpdateManyAsync() til at finde alle
+relevante testdokumenter og ændre status til Cancelled.
+
+ArrayFilters sikrer, at kun de relevante afgange
+i dokumenternes departures-arrays opdateres.
+
+Faktisk terminaloutput:
+
+```text
+Annullering af LAB05-T-OK:
+Matched: 2
+Modified: 2
+Passed: True
+```
+
+Resultatet viser, at begge dokumenter, som indeholder
+LAB05-T-OK i journey_search, er blevet opdateret.
+
+Redis-værdien ændres ikke som følge af opdateringen.
+
+#### 3. Udfør en søgning uden cache
+
+Søgningen udføres direkte mod MongoDB:
+
+```csharp
+var uncachedResult = await source.Fetch(request);
+```
+
+Dette omgår Cache-Aside-implementeringen og Redis.
+
+Da LAB05-T-OK nu har status Cancelled, matcher afgangen
+ikke længere søgningens krav om status Scheduled.
+
+Faktisk terminaloutput:
+
+```text
+Søgning uden cache:
+Data source: MongoDB
+Trip IDs: []
+Passed: True
+```
+
+MongoDB returnerer det korrekte, opdaterede søgeresultat.
+
+#### 4. Udfør en cachet søgning før invalidation
+
+Den samme søgning udføres gennem Cache-Aside-
+implementeringen.
+
+```csharp
+var staleResult = await ExecuteSearch(
+    cachedSearch, source, request);
+```
+
+Da cache key fortsat eksisterer i Redis, opstår et cache hit.
+
+Faktisk terminaloutput:
+
+```text
+Cachet søgning før invalidation:
+hit
+Cache key: search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+Data source: Redis
+Trip IDs: [LAB05-T-OK]
+MongoDB calls: 0
+Elapsed time: 6 ms
+Passed: True
+```
+
+Redis returnerer fortsat LAB05-T-OK, selvom afgangen
+er blevet annulleret i MongoDB.
+
+Dette kaldes stale data, da det cachede resultat ikke
+længere afspejler den aktuelle tilstand i datakilden.
+
+#### 5. Invalidér det cachede resultat
+
+Den specifikke cache key slettes fra Redis:
+
+```csharp
+var deleted = await cache.KeyDeleteAsync(key);
+```
+
+Faktisk terminaloutput:
+
+```text
+Cache invalidation:
+Cache key deleted: True
+```
+
+Cache invalidation er processen, hvor en cachet værdi
+fjernes, fordi den ikke længere bør anvendes.
+
+Kun den specifikke cache key slettes.
+
+#### 6. Udfør en cachet søgning efter invalidation
+
+Den samme søgning udføres igen gennem Cache-Aside-
+implementeringen.
+
+Da cache key er blevet slettet, opstår et cache miss.
+
+Applikationen henter derfor det opdaterede søgeresultat
+fra MongoDB og gemmer den tomme liste i Redis.
+
+Faktisk terminaloutput:
+
+```text
+Cachet søgning efter invalidation:
+miss
+Cache key: search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+Data source: MongoDB
+Trip IDs: []
+MongoDB calls: 1
+Elapsed time: 1 ms
+Passed: True
+```
+
+Faktisk afsluttende terminaloutput:
+
+```text
+Cache invalidation bestået: True
+```
+
+---
+
+### Samlede testresultater
+
+Alle søgninger anvender de samme søgeparametre.
+
+| Søgning | Cache-status | Datakilde | Trip IDs | MongoDB-kald | Søgetid |
+|---|---|---|---|---|---|
+| Før annullering | miss | MongoDB | LAB05-T-OK | 1 | 2 ms |
+| Uden cache efter annullering | Ikke relevant | MongoDB | [] | 1 | Ikke målt |
+| Før invalidation | hit | Redis | LAB05-T-OK | 0 | 6 ms |
+| Efter invalidation | miss | MongoDB | [] | 1 | 1 ms |
+
+| Kontrol | Resultat |
+|---|---|
+| Matchede MongoDB-dokumenter | 2 |
+| Opdaterede MongoDB-dokumenter | 2 |
+| Samlede MongoDB-søgekald | 3 |
+| Forældet resultat returneret fra Redis | Ja |
+| Cache key slettet | True |
+| Korrekt resultat efter invalidation | True |
+| Samlet testresultat | Bestået |
+
+MongoDB-opdateringen og den almindelige søgning
+i Program.cs indgår ikke i antallet af MongoDB-søgekald.
+
+Testresultaterne stemmer overens med opgavebeskrivelsens
+forventede resultater.
+
+---
+
+### Teoretiske spørgsmål
+
+#### Hvad så passageren før og efter sletning af cache key?
+
+Før sletning af cache key så passageren fortsat
+LAB05-T-OK som en tilgængelig afgang, selvom den
+var blevet annulleret i MongoDB.
+
+Dette skyldes, at Redis fortsat indeholdt det
+oprindelige søgeresultat.
+
+Efter sletning af cache key opstod et cache miss,
+hvilket medførte, at applikationen hentede de
+opdaterede oplysninger fra MongoDB.
+
+Passageren fik derfor et tomt søgeresultat,
+da den annullerede afgang ikke længere matchede
+søgningen.
+
+#### Hvad ville der ske, hvis MongoDB endnu ikke havde modtaget annulleringen?
+
+Hvis MongoDB endnu ikke havde modtaget annulleringen,
+ville sletning af cache key ikke løse problemet.
+
+Applikationen ville hente et søgeresultat fra MongoDB,
+hvor LAB05-T-OK fortsat havde status Scheduled.
+
+Det forældede resultat ville derefter blive gemt
+i Redis igen med en ny TTL.
+
+Selvom MongoDB efterfølgende modtog annulleringen,
+ville Redis fortsat kunne returnere det forældede
+resultat, indtil nøglen udløb eller blev invalideret igen.
+
+Cache invalidation kan derfor ikke garantere korrekte
+data, hvis den underliggende datakilde ikke er opdateret.
+
+#### Hvorfor kan en igangværende søgning gemme et gammelt resultat efter invalidation?
+
+Dette kan skyldes en race condition mellem en
+igangværende søgning og en samtidig opdatering
+af datakilden.
+
+Følgende scenarie kan opstå:
+
+1. Søgning A foretager et opslag i Redis.
+2. Der opstår et cache miss.
+3. Søgning A henter LAB05-T-OK fra MongoDB.
+4. Annullering B ændrer afgangens status til Cancelled.
+5. Annullering B sletter den relevante cache key.
+6. Søgning A fortsætter sin behandling.
+7. Søgning A gemmer det tidligere hentede resultat i Redis.
+8. Efterfølgende søgninger kan igen returnere den
+   annullerede afgang.
+
+Problemet opstår, fordi læsningen fra MongoDB og
+skrivningen til Redis ikke udføres som én atomisk
+operation.
+
+I den eksisterende Cache-Aside-implementering kan
+problemet opstå mellem følgende operationer:
+
+```csharp
+journeys = await source.Fetch(request);
+```
+
+```csharp
+await cache.StringSetAsync(key, json, expiry);
+```
+
+Hvis MongoDB opdateres, og cache key invalideres
+mellem disse operationer, kan den igangværende
+søgning stadig gemme sit gamle resultat i Redis.
+
+At Redis udfører de enkelte kommandoer atomisk
+forhindrer ikke denne race condition, da problemet
+opstår mellem flere separate operationer på tværs
+af MongoDB og Redis.
+
+Race condition er forklaret teoretisk, men der
+er ikke implementeret en løsning, da dette ikke
+er et krav i opgaven.
+
+---
+
+### Oprydning efter test
+
+Testmetoden sletter automatisk den anvendte cache key
+gennem en finally-blok:
+
+```csharp
+finally
+{
+    await cache.KeyDeleteAsync(key);
+}
+```
+
+Dette fjerner det tomme søgeresultat, som blev gemt
+efter annulleringen.
+
+MongoDB-testdata skal derefter nulstilles manuelt:
+
+```powershell
+docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
+```
+
+Udkommentér testkaldet i Program.cs:
+
+```csharp
+// await CachedJourneySearchTests.TestCacheInvalidation(cache);
+```
+
+Kontrollér, at den normale TTL fortsat er 20 sekunder:
+
+```csharp
+var cachedSearch = new CachedJourneySearch(
+    source, cache, TimeSpan.FromSeconds(20));
+```
+
+Da den midlertidige TTL på fem minutter kun anvendes
+i testmetoden, er det ikke nødvendigt at ændre den
+normale Cache-Aside-implementering.
+
+Kør eventuelt den almindelige søgning igen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Efter nulstilling forventes LAB05-T-OK igen at blive
+returneret fra MongoDB.
+
+Hvis der ikke arbejdes videre med lecture 6, kan
+containerne stoppes med:
+
+```powershell
+docker compose stop
+```
+
+### Konklusion
+
+Testen demonstrerer, at Redis kan returnere forældede
+søgeresultater, selvom MongoDB indeholder opdaterede data.
+
+Cache invalidation kan anvendes til at fjerne forældede
+resultater, så efterfølgende søgninger henter de
+opdaterede oplysninger fra MongoDB.
+
+Cache invalidation garanterer dog ikke fuldstændig
+konsistens, hvis datakilden endnu ikke er opdateret,
+eller hvis samtidige søgninger genindsætter gamle
+resultater efter invalidation.
+
+Alle praktiske testscenarier er gennemført og bestået.
+
+## Opgave 6 – Stop Redis
+
+### Formål
+
+Formålet med opgaven er at undersøge applikationens
+fejltolerance, når Redis og MongoDB bliver utilgængelige.
+
+Applikationen skal kunne fortsætte med at levere
+søgeresultater fra MongoDB, hvis Redis er utilgængelig.
+
+Hvis både Redis og MongoDB er utilgængelige, skal
+applikationen rapportere en synlig søgefejl frem for
+at returnere et misvisende tomt søgeresultat.
+
+### Implementering
+
+Der er ikke foretaget ændringer i C#-implementeringen,
+da den nødvendige fejlhåndtering allerede blev
+implementeret i opgave 3.
+
+Hvis Redis ikke er tilgængelig, håndteres fejlen
+gennem en try-catch-blok:
+
+```csharp
+try
+{
+    cached = await cache.StringGetAsync(key);
+}
+catch (RedisException)
+{
+    Console.WriteLine("cache unavailable");
+}
+```
+
+Applikationen fortsætter derefter med at hente
+søgeresultatet fra MongoDB.
+
+Hvis MongoDB også er utilgængelig, håndteres fejlen
+gennem følgende kode:
+
+```csharp
+try
+{
+    journeys = await source.Fetch(request);
+}
+catch (Exception ex) when (
+    ex is MongoException or TimeoutException)
+{
+    throw new InvalidOperationException("search error", ex);
+}
+```
+
+Fejlen håndteres efterfølgende i Program.cs,
+hvor fejlbeskeden udskrives i terminalen.
+
+---
+
+### Forberedelse af testmiljø
+
+Alle terminalkommandoer udføres fra lecture-6-mappen.
+
+Start containerne:
+
+```powershell
+docker compose up -d
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps
+```
+
+Alle testkald nederst i Program.cs skal være
+udkommenteret:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.Run(cache);
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+// await CachedJourneySearchTests.TestCacheInvalidation(cache);
+```
+
+Den normale TTL på 20 sekunder anvendes:
+
+```csharp
+var cachedSearch = new CachedJourneySearch(
+    source, cache, TimeSpan.FromSeconds(20));
+```
+
+MongoDB-testdata skal være nulstillet efter opgave 5.
+
+Hvis dette ikke allerede er gjort, køres:
+
+```powershell
+docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
+```
+
+---
+
+### Test A – Redis er utilgængelig
+
+#### Stop Redis
+
+```powershell
+docker compose stop redis
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps -a
+```
+
+Observeret tilstand:
+
+| Service | Status |
+|---|---|
+| PostgreSQL | Running |
+| MongoDB | Running |
+| Redis | Exited |
+
+#### Udfør søgningen
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Faktisk terminaloutput:
+
+```text
+cache unavailable
+miss
+cache write failed
+[{"cityId":"CPH","routeId":"LINE-M2","fromStopId":"STOP-NORREPORT","toStopId":"STOP-AIRPORT","tripId":"LAB05-T-OK","departureUtc":"2026-10-02T06:20:00+00:00","arrivalUtc":"2026-10-02T06:40:00+00:00","availableSeats":10,"price":36.00,"currency":"DKK"}]
+MongoDB calls: 1
+Elapsed time: 11006 ms
+```
+
+#### Resultat
+
+Applikationen registrerer, at Redis er utilgængelig,
+og fortsætter med at hente søgeresultatet fra MongoDB.
+
+Efter MongoDB-søgningen forsøger applikationen at
+gemme resultatet i Redis, hvilket også fejler.
+
+Skrivefejlen håndteres dog uden at forhindre
+returneringen af søgeresultatet.
+
+| Kontrol | Resultat |
+|---|---|
+| Cache-læsefejl håndteret | Ja |
+| Cache-skrivefejl håndteret | Ja |
+| Datakilde | MongoDB |
+| Returneret trip ID | LAB05-T-OK |
+| MongoDB-kald | 1 |
+| Søgetid | 11006 ms |
+| Testresultat | Bestået |
+
+Dette er et eksempel på graceful degradation,
+hvor applikationen fortsat leverer sin primære
+funktionalitet, selvom en sekundær komponent
+er utilgængelig.
+
+---
+
+### Test B – Redis og MongoDB er utilgængelige
+
+#### Stop MongoDB
+
+Redis forbliver stoppet efter Test A.
+
+```powershell
+docker compose stop mongo
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps -a
+```
+
+Observeret tilstand:
+
+| Service | Status |
+|---|---|
+| PostgreSQL | Running |
+| MongoDB | Exited |
+| Redis | Exited |
+
+#### Udfør søgningen
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Faktisk terminaloutput:
+
+```text
+cache unavailable
+miss
+search error
+MongoDB calls: 1
+Elapsed time: 7044 ms
+```
+
+#### Resultat
+
+Applikationen registrerer først, at Redis er
+utilgængelig, og forsøger derefter at hente
+søgeresultatet fra MongoDB.
+
+Da MongoDB også er utilgængelig, rapporteres
+en synlig søgefejl.
+
+Der returneres ikke et tomt søgeresultat.
+
+| Kontrol | Resultat |
+|---|---|
+| Cache-læsefejl håndteret | Ja |
+| MongoDB-fejl håndteret | Ja |
+| Fejlbesked | search error |
+| Forsøg på MongoDB-søgning | 1 |
+| Søgetid | 7044 ms |
+| Testresultat | Bestået |
+
+Det er vigtigt at skelne mellem et tomt søgeresultat
+og en fejlet søgning.
+
+Et tomt søgeresultat betyder, at søgningen er
+gennemført, men ingen afgange matcher søgekriterierne.
+
+En fejlet søgning betyder derimod, at applikationen
+ikke kan afgøre, om der findes matchende afgange.
+
+Hvis applikationen returnerede en tom liste ved
+databasefejl, kunne passageren fejlagtigt tro,
+at der ikke findes nogen afgange.
+
+---
+
+### Gendannelse af services
+
+Start MongoDB og Redis igen:
+
+```powershell
+docker compose start mongo redis
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps
+```
+
+Vent om nødvendigt, indtil MongoDB er klar.
+
+Kontrollér Redis-forbindelsen:
+
+```powershell
+docker compose exec -T redis redis-cli PING
+```
+
+Faktisk terminaloutput:
+
+```text
+PONG
+```
+
+#### Verificering af normal funktionalitet
+
+Udfør søgningen igen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Faktisk terminaloutput:
+
+```text
+miss
+[{"cityId":"CPH","routeId":"LINE-M2","fromStopId":"STOP-NORREPORT","toStopId":"STOP-AIRPORT","tripId":"LAB05-T-OK","departureUtc":"2026-10-02T06:20:00+00:00","arrivalUtc":"2026-10-02T06:40:00+00:00","availableSeats":10,"price":36.00,"currency":"DKK"}]
+MongoDB calls: 1
+Elapsed time: 57 ms
+```
+
+Dette viser, at applikationen igen kan hente
+søgeresultater fra MongoDB.
+
+Søgningen gentages for at verificere, at Redis
+også fungerer korrekt.
+
+Ved den anden søgning opstod endnu et cache miss:
+
+```text
+miss
+[{"cityId":"CPH","routeId":"LINE-M2","fromStopId":"STOP-NORREPORT","toStopId":"STOP-AIRPORT","tripId":"LAB05-T-OK","departureUtc":"2026-10-02T06:20:00+00:00","arrivalUtc":"2026-10-02T06:40:00+00:00","availableSeats":10,"price":36.00,"currency":"DKK"}]
+MongoDB calls: 1
+Elapsed time: 53 ms
+```
+
+Dette skyldes sandsynligvis, at den cachede værdi
+var udløbet inden den næste søgning.
+
+Ved den tredje søgning opstod et cache hit:
+
+```text
+hit
+[{"cityId":"CPH","routeId":"LINE-M2","fromStopId":"STOP-NORREPORT","toStopId":"STOP-AIRPORT","tripId":"LAB05-T-OK","departureUtc":"2026-10-02T06:20:00+00:00","arrivalUtc":"2026-10-02T06:40:00+00:00","availableSeats":10,"price":36.00,"currency":"DKK"}]
+MongoDB calls: 0
+Elapsed time: 29 ms
+```
+
+Dette bekræfter, at både læsning og skrivning
+til Redis fungerer igen.
+
+---
+
+### Samlede testresultater
+
+| Test | Redis | MongoDB | Resultat | MongoDB-kald | Søgetid |
+|---|---|---|---|---|---|
+| Test A | Stoppet | Aktiv | LAB05-T-OK | 1 | 11006 ms |
+| Test B | Stoppet | Stoppet | search error | 1 | 7044 ms |
+| Gendannelse 1 | Aktiv | Aktiv | LAB05-T-OK (miss) | 1 | 57 ms |
+| Gendannelse 2 | Aktiv | Aktiv | LAB05-T-OK (miss) | 1 | 53 ms |
+| Gendannelse 3 | Aktiv | Aktiv | LAB05-T-OK (hit) | 0 | 29 ms |
+
+Alle krævede testscenarier er gennemført og bestået.
+
+### Observationer
+
+Applikationen fungerer korrekt, når Redis er
+utilgængelig, men svartiden stiger betydeligt.
+
+Test A havde en søgetid på 11006 ms, mens en
+normal søgning efter gendannelse tog 57 ms.
+
+Test B havde en kortere søgetid end Test A,
+selvom både Redis og MongoDB var utilgængelige.
+
+En sandsynlig forklaring er, at applikationen
+ikke forsøger at skrive til Redis, når MongoDB-
+søgningen fejler.
+
+Dermed undgås ventetiden fra endnu en Redis-operation.
+
+Den præcise årsag til ventetiden er dog ikke
+undersøgt gennem separate tidsmålinger.
+
+Søgetiderne er enkeltstående målinger og kan
+derfor ikke betragtes som en egentlig
+performancebenchmark.
+
+Tidsmålingen inkluderer ikke den indledende
+oprettelse af Redis-forbindelsen i Program.cs.
+
+### Konklusion
+
+Applikationen kan håndtere nedbrud i Redis
+uden at miste sin primære søgefunktionalitet.
+
+Hvis både Redis og MongoDB er utilgængelige,
+rapporteres en synlig fejl frem for et
+misvisende tomt søgeresultat.
+
+Efter genstart af begge services fungerer
+Cache-Aside-implementeringen igen uden
+ændringer eller genkonfiguration.
+
+Fejltolerancen fungerer dermed som forventet,
+men svartiden under nedbrud udgør et potentielt
+område for fremtidig optimering.
 

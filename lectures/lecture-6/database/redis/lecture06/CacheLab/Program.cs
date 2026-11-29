@@ -54,4 +54,5 @@ var stopwatch = Stopwatch.StartNew();
 //await CachedJourneySearchTests.TestRepeatSearch(cache);
 //await CachedJourneySearchTests.TestEmptyResult(cache);
 //await CachedJourneySearchTests.TestExpiredResult(cache);
-await CachedJourneySearchTests.Run(cache);
+//await CachedJourneySearchTests.Run(cache);
+//await CachedJourneySearchTests.TestCacheInvalidation(cache);

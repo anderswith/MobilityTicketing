@@ -363,4 +363,121 @@ public static async Task TestExpiredResult(IDatabase cache)
     }
 }
 
+public static async Task TestCacheInvalidation(IDatabase cache)
+{
+    var source = new MongoJourneySearch();
+    var updater = new MongoJourneyUpdate();
+
+    // Anvender midlertidigt en TTL på fem minutter.
+    var cachedSearch = new CachedJourneySearch(
+        source, cache, TimeSpan.FromMinutes(5));
+
+    var request = new SearchRequest(
+        "CPH",
+        "STOP-NORREPORT",
+        "STOP-AIRPORT",
+        DateTimeOffset.Parse("2026-10-02T06:00:00Z"),
+        DateTimeOffset.Parse("2026-10-02T07:00:00Z"));
+
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
+
+    await cache.KeyDeleteAsync(key);
+
+    try
+    {
+        Console.WriteLine("\nTest - Cache invalidation");
+
+        // Gemmer det oprindelige søgeresultat i Redis.
+        Console.WriteLine("\nSøgning før annullering:");
+
+        var initialResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var initialPassed =
+            source.Calls == 1 &&
+            initialResult.Count == 1 &&
+            initialResult[0].TripId == "LAB05-T-OK";
+
+        Console.WriteLine($"Passed: {initialPassed}");
+
+        // Annullerer alle forekomster af afgangen i MongoDB.
+        Console.WriteLine("\nAnnullering af LAB05-T-OK:");
+
+        var updateResult = await updater.CancelTrip("LAB05-T-OK");
+
+        Console.WriteLine($"Matched: {updateResult.MatchedCount}");
+        Console.WriteLine($"Modified: {updateResult.ModifiedCount}");
+
+        var updatePassed =
+            updateResult.MatchedCount == 2 &&
+            updateResult.ModifiedCount == 2;
+
+        Console.WriteLine($"Passed: {updatePassed}");
+
+        // Søger direkte i MongoDB uden Redis.
+        Console.WriteLine("\nSøgning uden cache:");
+
+        var uncachedResult = await source.Fetch(request);
+
+        var uncachedPassed =
+            uncachedResult.Count == 0 &&
+            source.Calls == 2;
+
+        Console.WriteLine($"Data source: MongoDB");
+        Console.WriteLine($"Trip IDs: [{string.Join(", ",
+            uncachedResult.Select(j => j.TripId))}]");
+        Console.WriteLine($"Passed: {uncachedPassed}");
+
+        // Søger gennem Redis efter annulleringen.
+        Console.WriteLine("\nCachet søgning før invalidation:");
+
+        var staleResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var stalePassed =
+            source.Calls == 2 &&
+            initialResult.SequenceEqual(staleResult);
+
+        Console.WriteLine($"Passed: {stalePassed}");
+
+        // Fjerner det forældede søgeresultat fra Redis.
+        Console.WriteLine("\nCache invalidation:");
+
+        var deleted = await cache.KeyDeleteAsync(key);
+
+        Console.WriteLine($"Cache key deleted: {deleted}");
+
+        // Gentager søgningen efter invalidation.
+        Console.WriteLine("\nCachet søgning efter invalidation:");
+
+        var finalResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var finalPassed =
+            source.Calls == 3 &&
+            finalResult.Count == 0;
+
+        Console.WriteLine($"Passed: {finalPassed}");
+
+        var allPassed =
+            initialPassed &&
+            updatePassed &&
+            uncachedPassed &&
+            stalePassed &&
+            deleted &&
+            finalPassed;
+
+        Console.WriteLine($"\nCache invalidation bestået: {allPassed}");
+    }
+    finally
+    {
+        await cache.KeyDeleteAsync(key);
+    }
+}
+
 }
