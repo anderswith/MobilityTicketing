@@ -83,3 +83,9 @@ var stopwatch = Stopwatch.StartNew();
 
 // Opgave 8 - Tester, at kun én af ti samtidige forespørgsler kan nedskrive det sidste ledige sæde.
 // await SeatCounterTests.TestConcurrentDecrement(cache);
+
+// Opgave 9 - Tester lagring, læsning og sletning af ruteinformation i Redis.
+await RedisDataTests.TestRouteInformation(cache);
+
+// Opgave 9 - Tester lagring, læsning og sletning af stoppestedsinformation i Redis.
+await RedisDataTests.TestStopInformation(cache);

@@ -57,6 +57,9 @@ docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
 | `KeyExistsAsync()` | Kontrollerer asynkront, om en Redis-nøgle eksisterer. |
 | `KeyTimeToLiveAsync()` | Henter asynkront en Redis-nøgles resterende levetid som en nullable TimeSpan. |
 | `ScriptEvaluateAsync()` | Sender et Lua-script til Redis til atomisk udførelse. |
+| `TimeSpan.FromHours()` | Opretter et TimeSpan-objekt, der repræsenterer et angivet antal timer. |
+| `TestRouteInformation()` | Tester lagring, læsning, validering og sletning af ruteinformation i Redis. |
+| `TestStopInformation()` | Tester lagring, læsning, validering og sletning af stoppestedsinformation i Redis. |
 
 ## Redis-typer og properties i C#
 
@@ -3699,3 +3702,605 @@ det samme som et gennemført billetkøb.
 
 Alle tre integrationstests er gennemført
 og bestået.
+
+## Opgave 9 – Decide what belongs in Redis
+
+### Formål
+
+Formålet med opgaven er at vurdere, hvilke data der
+egner sig til caching i Redis, samt hvilke TTL-værdier
+der er passende for de forskellige datatyper.
+
+Derudover undersøges det, hvordan cacheværdier bør
+opdateres og invalideres, og hvilken database der
+skal anvendes som fallback ved et cache miss.
+
+---
+
+### Implementering
+
+Følgende fil er oprettet:
+
+- database/redis/lecture06/CacheLab/RedisDataTests.cs
+
+Klassen indeholder to automatiserede integrationstests:
+
+- TestRouteInformation()
+- TestStopInformation()
+
+Begge tests demonstrerer lagring, læsning og sletning
+af information i Redis.
+
+Der er ikke implementeret egentlige cachefunktioner
+til rute- og stoppestedsinformation, da dette ikke
+er et krav i opgavebeskrivelsen.
+
+Testene anvender eksempeldata frem for data hentet
+fra PostgreSQL.
+
+---
+
+### Forberedelse af testmiljø
+
+Alle terminalkommandoer udføres fra lecture-6-mappen.
+
+Start containerne:
+
+```powershell
+docker compose up -d
+```
+
+Kontrollér containerne:
+
+```powershell
+docker compose ps
+```
+
+Kontrollér Redis-forbindelsen:
+
+```powershell
+docker compose exec -T redis redis-cli PING
+```
+
+Forventet resultat:
+
+```text
+PONG
+```
+
+### Aktivering af tests
+
+Alle tidligere testkald i Program.cs udkommenteres.
+
+Følgende testkald aktiveres:
+
+```csharp
+// Opgave 9 - Tester lagring, læsning og sletning af ruteinformation i Redis.
+await RedisDataTests.TestRouteInformation(cache);
+
+// Opgave 9 - Tester lagring, læsning og sletning af stoppestedsinformation i Redis.
+await RedisDataTests.TestStopInformation(cache);
+```
+
+Testene udføres med:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Den almindelige journey search udføres som
+udgangspunkt inden integrationstestene.
+
+Denne søgning kan midlertidigt udkommenteres,
+hvis der udelukkende ønskes output fra testene.
+
+Initialiseringen af Redis-forbindelsen og cache
+skal dog bevares.
+
+---
+
+### Test A – Ruteinformation
+
+Testmetode:
+
+TestRouteInformation()
+
+Følgende Redis-nøgle anvendes:
+
+```text
+route:LAB06:LINE-M2
+```
+
+Følgende JSON-værdi gemmes:
+
+```json
+{
+    "routeId": "LINE-M2",
+    "cityId": "CPH",
+    "name": "Metro M2"
+}
+```
+
+Værdien gemmes med en TTL på 24 timer.
+
+Testen udfører følgende operationer:
+
+1. Gemmer ruteinformationen.
+2. Henter ruteinformationen.
+3. Kontrollerer, at den hentede værdi er korrekt.
+4. Sletter Redis-nøglen.
+5. Kontrollerer, at nøglen ikke længere eksisterer.
+
+Faktisk terminaloutput:
+
+```text
+Test - Route information
+Stored: True
+Retrieved: {
+    "routeId": "LINE-M2",
+    "cityId": "CPH",
+    "name": "Metro M2"
+}
+Read passed: True
+Deleted: True
+Key missing: True
+
+Route information bestået: True
+```
+
+| Kontrol | Forventet | Faktisk |
+|---|---|---|
+| Lagring | True | True |
+| Læsning og validering | True | True |
+| Sletning | True | True |
+| Nøgle eksisterer ikke | True | True |
+| Samlet test | True | True |
+
+---
+
+### Test B – Stoppestedsinformation
+
+Testmetode:
+
+TestStopInformation()
+
+Følgende Redis-nøgle anvendes:
+
+```text
+stop:LAB06:STOP-NORREPORT
+```
+
+Følgende JSON-værdi gemmes:
+
+```json
+{
+    "stopId": "STOP-NORREPORT",
+    "cityId": "CPH",
+    "name": "Nørreport"
+}
+```
+
+Værdien gemmes med en TTL på 24 timer.
+
+Testen udfører de samme operationer som testen
+af ruteinformation.
+
+Faktisk terminaloutput:
+
+```text
+Test - Stop information
+Stored: True
+Retrieved: {
+    "stopId": "STOP-NORREPORT",
+    "cityId": "CPH",
+    "name": "Nørreport"
+}
+Read passed: True
+Deleted: True
+Key missing: True
+
+Stop information bestået: True
+```
+
+| Kontrol | Forventet | Faktisk |
+|---|---|---|
+| Lagring | True | True |
+| Læsning og validering | True | True |
+| Sletning | True | True |
+| Nøgle eksisterer ikke | True | True |
+| Samlet test | True | True |
+
+---
+
+### Sammenhæng mellem C# og Redis
+
+Testene anvender StackExchange.Redis til at udføre
+de tilsvarende Redis-kommandoer.
+
+| C#-funktion | Redis-kommando |
+|---|---|
+| StringSetAsync() | SET |
+| StringGetAsync() | GET |
+| KeyDeleteAsync() | DEL |
+| KeyExistsAsync() | EXISTS |
+
+Der er derfor ikke behov for manuelt at udføre
+Redis-kommandoerne i terminalen.
+
+---
+
+### Vurdering af foreslåede TTL-værdier
+
+| Datatype | Foreslået TTL | Valgt TTL | Accepteret |
+|---|---|---|---|
+| Search results | 30 minutter | 2 minutter | Nej |
+| Route/day seat counts | 8 timer | 30 sekunder pr. afgang | Nej |
+| Route information | 24 timer | 24 timer | Ja |
+| Stop information | 24 timer | 24 timer | Ja |
+
+TTL-værdierne vælges ud fra, hvor ofte data ændres,
+og hvilke konsekvenser forældede data kan have.
+
+#### Search results
+
+En TTL på 30 minutter vurderes at være for lang,
+da søgeresultater kan indeholde information om
+afgange, billetpriser og ledige sæder.
+
+Disse oplysninger kan ændres hyppigt.
+
+Der vælges derfor en TTL på 2 minutter som et
+udgangspunkt for en produktionsløsning.
+
+#### Trip availability
+
+Antallet af ledige sæder kan ændres, hver gang
+en billet reserveres, købes eller annulleres.
+
+En TTL på 8 timer vurderes derfor at være for lang,
+hvis værdien ikke løbende opdateres eller invalideres.
+
+Der vælges i stedet en TTL på 30 sekunder.
+
+Sædetælleren identificeres desuden ud fra trip ID
+frem for udelukkende route ID og dato.
+
+Dette skyldes, at flere afgange på samme rute
+og dato kan have forskellige antal ledige sæder.
+
+Dette blev demonstreret i opgave 8.
+
+#### Route information
+
+Ruteinformation ændres relativt sjældent.
+
+En TTL på 24 timer vurderes derfor at være passende,
+forudsat at cacheværdien invalideres ved ændringer
+i kildedatabasen.
+
+#### Stop information
+
+Stoppestedsinformation, såsom navn, ID og geografisk
+placering, ændres ligeledes relativt sjældent.
+
+En TTL på 24 timer vurderes derfor at være passende,
+kombineret med invalidering ved ændringer.
+
+---
+
+### Nøgler, værdier og kildedatabaser
+
+| Datatype | Eksempel på Redis-nøgle | Eksempel på værdi | Kildedatabase | Valgt TTL |
+|---|---|---|---|---|
+| Search results | search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z | JSON med schemaVersion, cachedAtUtc og items | MongoDB | 2 minutter |
+| Trip availability | availability:LAB06:LAB05-T-OK | 10 | PostgreSQL | 30 sekunder |
+| Route information | route:LAB06:LINE-M2 | {"routeId":"LINE-M2","cityId":"CPH","name":"Metro M2"} | PostgreSQL | 24 timer |
+| Stop information | stop:LAB06:STOP-NORREPORT | {"stopId":"STOP-NORREPORT","cityId":"CPH","name":"Nørreport"} | PostgreSQL | 24 timer |
+
+MongoDB anvendes som den direkte kilde til
+journey search.
+
+PostgreSQL anvendes som den autoritative kilde
+til sædekapacitet, reservationer, ruter og
+stoppesteder i den foreslåede løsning.
+
+Redis anvendes som et midlertidigt lag til
+hurtig adgang til data.
+
+### Eksempel på et gemt søgeresultat
+
+```json
+{
+    "schemaVersion": 2,
+    "cachedAtUtc": "2026-10-02T05:30:00Z",
+    "items": [
+        {
+            "cityId": "CPH",
+            "routeId": "LINE-M2",
+            "fromStopId": "STOP-NORREPORT",
+            "toStopId": "STOP-AIRPORT",
+            "tripId": "LAB05-T-OK",
+            "departureUtc": "2026-10-02T06:20:00Z",
+            "arrivalUtc": "2026-10-02T06:40:00Z",
+            "availableSeats": 10,
+            "price": 36.00,
+            "currency": "DKK"
+        }
+    ]
+}
+```
+
+Ovenstående er et illustrativt eksempel på
+den JSON-struktur, der blev implementeret
+i opgave 3.
+
+---
+
+### Opdatering, invalidering og fallback
+
+| Datatype | Ansvarlig for opdatering | Hvornår invalideres værdien? | Fallback |
+|---|---|---|---|
+| Search results | Journey Search gemmer søgeresultater ved cache miss | Ved ændringer i relevante afgange, priser eller ledige sæder | MongoDB |
+| Trip availability | Reservations- eller billetservice | Ved reservationer, annulleringer og kapacitetsændringer, hvis værdien ikke opdateres direkte | PostgreSQL |
+| Route information | Service med ansvar for ruteadministration | Når en rute ændres eller slettes | PostgreSQL |
+| Stop information | Service med ansvar for stoppestedsadministration | Når et stoppested ændres eller slettes | PostgreSQL |
+
+Den komponent, der ændrer informationen i
+kildedatabasen, bør også initiere opdatering
+eller invalidering af de berørte cacheværdier.
+
+Ved anvendelse af Cache-Aside Pattern kan
+følgende fremgangsmåde anvendes:
+
+1. Data opdateres i kildedatabasen.
+2. Ændringen gennemføres i kildedatabasen.
+3. Den relevante cacheværdi slettes fra Redis.
+4. Den næste læsning medfører et cache miss.
+5. Den aktuelle værdi hentes fra kildedatabasen.
+6. Den aktuelle værdi gemmes i Redis.
+
+Hvis Redis ikke indeholder en brugbar værdi,
+skal informationen hentes fra den relevante
+kildedatabase.
+
+En cacheværdi kan være ubrugelig, hvis den:
+
+- Ikke eksisterer.
+- Er udløbet.
+- Indeholder ugyldige data.
+- Anvender en forkert schema version.
+
+Ved invalidering af søgeresultater skal der
+tages højde for, at den samme afgang kan
+indgå i flere forskellige cacheværdier.
+
+Det kan derfor være nødvendigt at invalidere
+flere søgenøgler ved ændring af én afgang.
+
+Der kan desuden opstå race conditions mellem
+læsning fra kildedatabasen og invalidering,
+som demonstreret teoretisk i opgave 5.
+
+---
+
+### Journey search uden for laboratoriemiljøet
+
+I laboratoriemiljøet anvendes en TTL på 20 sekunder
+til journey search.
+
+I en produktionsløsning ville jeg som udgangspunkt
+afprøve en TTL på 2 minutter.
+
+Dette giver mulighed for at genbruge søgeresultater
+i længere tid og dermed reducere belastningen
+på MongoDB.
+
+Samtidig begrænses cacheværdiens levetid
+sammenlignet med den foreslåede TTL på 30 minutter.
+
+Valget er et kompromis mellem:
+
+- Aktualitet af søgeresultater.
+- Antal databasekald.
+- Cache hit rate.
+- Responstid.
+- Belastning af kildedatabasen.
+
+Den optimale TTL bør fastlægges gennem målinger
+af blandt andet cache hit rate, databasebelastning
+og hyppigheden af ændringer i data.
+
+---
+
+### Forældede søgeresultater
+
+En kort TTL garanterer ikke, at søgeresultaterne
+altid er aktuelle.
+
+Følgende ændringer kan gøre et søgeresultat
+forældet, inden cacheværdien udløber:
+
+- En afgang aflyses.
+- En afgang forsinkes.
+- En ny afgang tilføjes.
+- Billetprisen ændres.
+- Antallet af ledige sæder ændres.
+- Rute- eller stoppestedsinformation ændres.
+
+Eksempel:
+
+| Tidspunkt | Hændelse |
+|---|---|
+| 12:00:00 | Søgeresultat med 10 ledige sæder gemmes i Redis. |
+| 12:00:15 | En passager køber en billet. |
+| 12:00:30 | En anden passager modtager det gemte søgeresultat med 10 ledige sæder. |
+| 12:02:00 | Cacheværdien udløber. |
+
+Hvis cachen ikke invalideres, kan Redis returnere
+10 ledige sæder, selvom der reelt kun er 9.
+
+MongoDB kan desuden selv indeholde forældede data,
+hvis ændringer fra PostgreSQL endnu ikke er
+blevet synkroniseret.
+
+TTL begrænser cacheværdiens levetid, men
+garanterer ikke dataenes aktualitet.
+
+Derfor bør TTL kombineres med invalidering
+ved ændringer.
+
+Den faktiske sædekapacitet skal altid kontrolleres
+i den autoritative database ved reservation
+af et sæde.
+
+---
+
+### Genbrug af cache mellem passagerer
+
+Will two passengers searching a minute apart
+share a cache entry? Why?
+
+Det afhænger af deres søgeparametre og af,
+om cacheværdien stadig eksisterer og er gyldig.
+
+Vores implementering af CacheKey.Build()
+anvender følgende søgeparametre:
+
+- City ID.
+- From stop ID.
+- To stop ID.
+- Starttidspunkt i UTC.
+- Sluttidspunkt i UTC.
+
+Passagerens identitet indgår ikke i cache-nøglen.
+
+#### Scenarie A – Identiske søgeparametre
+
+Med den foreslåede TTL på 2 minutter kan
+to passagerer genbruge samme cacheværdi,
+hvis de anvender identiske søgeparametre.
+
+| Tidspunkt | Hændelse | Resultat |
+|---|---|---|
+| 12:00 | Passager A søger | Cache miss og lagring i Redis |
+| 12:01 | Passager B foretager samme søgning | Cache hit |
+| 12:02 | Cacheværdien udløber | Nøglen fjernes |
+
+Passager B kan genbruge søgeresultatet,
+forudsat at cacheværdien ikke er blevet
+invalideret eller på anden måde fjernet.
+
+TTL fornyes ikke ved læsning.
+
+#### Scenarie B – Forskellige søgeparametre
+
+Hvis passagererne søger efter afgange inden
+for den næste time, kan søgeintervallerne
+være forskellige.
+
+| Søgeparameter | Passager A | Passager B |
+|---|---|---|
+| City ID | CPH | CPH |
+| From stop | STOP-NORREPORT | STOP-NORREPORT |
+| To stop | STOP-AIRPORT | STOP-AIRPORT |
+| Start | 12:00 | 12:01 |
+| End | 13:00 | 13:01 |
+
+Da start- og sluttidspunkt indgår i cache-nøglen,
+genererer de to søgninger forskellige nøgler.
+
+Passagererne genbruger derfor ikke den samme
+cacheværdi, selvom søgeintervallerne overlapper.
+
+#### Scenarie C – Laboratoriemiljøet
+
+I den eksisterende implementering anvendes
+fortsat en TTL på 20 sekunder.
+
+En cacheværdi oprettet af passager A vil derfor
+være udløbet, når passager B søger ét minut senere,
+medmindre værdien er blevet gemt igen i mellemtiden.
+
+| Miljø | TTL | Identiske søgeparametre | Genbrug af A's oprindelige cacheværdi efter 1 minut |
+|---|---|---|---|
+| Laboratorium | 20 sekunder | Ja | Nej |
+| Produktion | 2 minutter | Ja | Muligt |
+| Produktion | 2 minutter | Nej | Nej |
+
+---
+
+### Begrænsninger
+
+De valgte TTL-værdier er teoretiske designvalg
+og er ikke fastlagt gennem belastningstests.
+
+Testene af rute- og stoppestedsinformation
+anvender eksempeldata og foretager ikke
+databaseopslag i PostgreSQL.
+
+Testene verificerer lagring, læsning og sletning,
+men verificerer ikke selve udløbet efter 24 timer.
+
+Der er ikke implementeret automatisk invalidering
+af rute- eller stoppestedsinformation.
+
+Ansvarsfordelingen mellem services beskriver
+en foreslået produktionsløsning og ikke nye
+implementerede services.
+
+Den eksisterende Cache-Aside-implementering
+er ikke ændret.
+
+Journey search anvender derfor fortsat
+en TTL på 20 sekunder i laboratoriemiljøet.
+
+---
+
+### Oprydning
+
+Begge integrationstests anvender finally-blokke
+til automatisk at fjerne deres testnøgler.
+
+Følgende Redis-nøgler slettes:
+
+- route:LAB06:LINE-M2
+- stop:LAB06:STOP-NORREPORT
+
+Efter gennemførelse af testene udkommenteres
+testkaldene i Program.cs:
+
+```csharp
+// await RedisDataTests.TestRouteInformation(cache);
+// await RedisDataTests.TestStopInformation(cache);
+```
+
+Der er ikke foretaget ændringer i PostgreSQL
+eller MongoDB som en del af integrationstestene.
+
+Det er derfor ikke nødvendigt at nulstille
+testdata i disse databaser.
+
+---
+
+### Konklusion
+
+Opgaven demonstrerer, at Redis kan anvendes
+til caching af forskellige datatyper med
+forskellige krav til aktualitet.
+
+Dynamiske data såsom søgeresultater og ledige
+sæder bør som udgangspunkt have kortere TTL
+end relativt statiske data såsom rute- og
+stoppestedsinformation.
+
+TTL bør kombineres med invalidering ved ændringer
+i kildedatabasen.
+
+Redis bør ikke alene anvendes som autoritativ
+kilde til billetreservationer og sædekapacitet.
+
+Genbrug af søgeresultater mellem passagerer
+afhænger både af cacheværdiens levetid og
+af de anvendte søgeparametre.
+
+Begge integrationstests er gennemført og bestået.
