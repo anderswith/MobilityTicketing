@@ -1,134 +1,366 @@
 using StackExchange.Redis;
-// Integrationstest af ugyldige cachede værdier
+using System.Diagnostics;
+using System.Text.Json;
 // for at køre testene: dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+// udkommenter de ønskede tests i Program.cs
 public static class CachedJourneySearchTests
 {
     public static async Task Run(IDatabase cache)
+{
+    var source = new MongoJourneySearch();
+
+    var cachedSearch = new CachedJourneySearch(
+        source, cache, TimeSpan.FromSeconds(20));
+
+    var request = new SearchRequest(
+        "CPH",
+        "STOP-NORREPORT",
+        "STOP-AIRPORT",
+        DateTimeOffset.Parse("2026-10-02T06:00:00Z"),
+        DateTimeOffset.Parse("2026-10-02T07:00:00Z"));
+
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
+
+    var timestamp = DateTimeOffset.UtcNow.ToString("O");
+
+    var jsonOptions = new JsonSerializerOptions(
+        JsonSerializerDefaults.Web);
+
+    var tests = new (string Name, string Json)[]
     {
-        var source = new MongoJourneySearch();
+        ("Invalid JSON",
+            "not-json"),
 
-        var cachedSearch = new CachedJourneySearch(
-            source, cache, TimeSpan.FromSeconds(20));
+        ("Invalid schema version",
+            $"{{\"schemaVersion\":1,\"cachedAtUtc\":\"{timestamp}\",\"items\":[]}}"),
 
-        var request = new SearchRequest(
-            "CPH",
-            "STOP-NORREPORT",
-            "STOP-AIRPORT",
-            DateTimeOffset.Parse("2026-10-02T06:00:00Z"),
-            DateTimeOffset.Parse("2026-10-02T07:00:00Z"));
+        ("Missing items",
+            $"{{\"schemaVersion\":2,\"cachedAtUtc\":\"{timestamp}\"}}"),
 
-        var key = CacheKey.Build(
-            request.CityId,
-            request.FromStopId,
-            request.ToStopId,
-            request.Start,
-            request.End);
+        ("Missing timestamp",
+            "{\"schemaVersion\":2,\"items\":[]}"),
 
-        var timestamp = DateTimeOffset.UtcNow.ToString("O");
+        ("Invalid journey",
+            $"{{\"schemaVersion\":2,\"cachedAtUtc\":\"{timestamp}\",\"items\":[{{\"tripId\":\"INVALID\"}}]}}")
+    };
 
-        var tests = new (string Name, string Json)[]
+    var allPassed = true;
+
+    Console.WriteLine("\nTest D - Ugyldige cachede værdier");
+
+    try
+    {
+        foreach (var test in tests)
         {
-            (
-                "Invalid JSON",
-                "invalid-json"
-            ),
-            (
-                "Invalid schema version",
-                $"{{\"schemaVersion\":1,\"cachedAtUtc\":\"{timestamp}\",\"items\":[]}}"
-            ),
-            (
-                "Missing timestamp",
-                "{\"schemaVersion\":2,\"items\":[]}"
-            ),
-            (
-                "Invalid journey",
-                $"{{\"schemaVersion\":2,\"cachedAtUtc\":\"{timestamp}\",\"items\":[{{\"tripId\":\"INVALID\"}}]}}"
-            )
-        };
+            Console.WriteLine($"\nTest: {test.Name}");
 
-        try
-        {
-            foreach (var test in tests)
+            // Indsætter en ugyldig værdi i Redis.
+            await cache.StringSetAsync(
+                key, test.Json, TimeSpan.FromSeconds(20));
+
+            var callsBefore = source.Calls;
+
+            // Udfører søgningen og registrerer resultatet.
+            var result = await ExecuteSearch(
+                cachedSearch, source, request);
+
+            var searchPassed =
+                source.Calls == callsBefore + 1 &&
+                result.Count == 1 &&
+                result[0].TripId == "LAB05-T-OK";
+
+            // Henter den nye værdi fra Redis.
+            var repairedValue = await cache.StringGetAsync(key);
+
+            var repaired = false;
+
+            try
             {
-                Console.WriteLine($"\nTest: {test.Name}");
+                var repairedResult =
+                    JsonSerializer.Deserialize<CachedSearchResult>(
+                        repairedValue.ToString(), jsonOptions);
 
-                // Indsæt ugyldige data i Redis.
-                await cache.StringSetAsync(
-                    key, test.Json, TimeSpan.FromSeconds(300));
-
-                var callsBefore = source.Calls;
-
-                // Udfør søgningen.
-                var result = await cachedSearch.Fetch(request);
-
-                // Kontrollér at MongoDB blev kaldt præcis én gang,
-                // og at det korrekte resultat blev returneret.
-                var passed =
-                    source.Calls == callsBefore + 1 &&
-                    result.Count == 1 &&
-                    result[0].TripId == "LAB05-T-OK";
-
-                Console.WriteLine($"Passed: {passed}");
+                repaired =
+                    repairedResult != null &&
+                    repairedResult.SchemaVersion == 2 &&
+                    repairedResult.CachedAtUtc != default &&
+                    repairedResult.CachedAtUtc.Offset == TimeSpan.Zero &&
+                    repairedResult.CachedAtUtc <= DateTimeOffset.UtcNow &&
+                    repairedResult.Items != null &&
+                    repairedResult.Items.SequenceEqual(result);
             }
+            catch (JsonException)
+            {
+                repaired = false;
+            }
+
+            var ttl = await cache.KeyTimeToLiveAsync(key);
+
+            var ttlPassed =
+                ttl.HasValue &&
+                ttl.Value.TotalSeconds > 0 &&
+                ttl.Value.TotalSeconds <= 20;
+
+            var passed = searchPassed && repaired && ttlPassed;
+
+            Console.WriteLine($"Search passed: {searchPassed}");
+            Console.WriteLine($"Cache repaired: {repaired}");
+            Console.WriteLine($"New TTL: {ttl?.TotalSeconds} seconds");
+            Console.WriteLine($"Passed: {passed}");
+
+            allPassed = allPassed && passed;
         }
-        finally
-        {
-            // Fjern testdata fra Redis.
-            await cache.KeyDeleteAsync(key);
-        }		
+
+        Console.WriteLine($"\nTest D bestået: {allPassed}");
     }
+    finally
+    {
+        await cache.KeyDeleteAsync(key);
+    }
+}
 	
 	public static async Task TestEmptyResult(IDatabase cache)
-	{
-    	var source = new MongoJourneySearch();
+{
+    var source = new MongoJourneySearch();
 
-    	var cachedSearch = new CachedJourneySearch(
-        	source, cache, TimeSpan.FromSeconds(20));
+    var cachedSearch = new CachedJourneySearch(
+        source, cache, TimeSpan.FromSeconds(20));
 
-    	var request = new SearchRequest(
-        	"CPH",
-        	"STOP-NORREPORT",
-        	"STOP-AIRPORT",
-        	DateTimeOffset.Parse("2026-10-02T18:00:00Z"),
-        	DateTimeOffset.Parse("2026-10-02T19:00:00Z"));
+    var request = new SearchRequest(
+        "CPH",
+        "STOP-NORREPORT",
+        "STOP-AIRPORT",
+        DateTimeOffset.Parse("2026-10-02T18:00:00Z"),
+        DateTimeOffset.Parse("2026-10-02T19:00:00Z"));
 
-    	var key = CacheKey.Build(
-        	request.CityId,
-        	request.FromStopId,
-        	request.ToStopId,
-        	request.Start,
-        	request.End);
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
 
-    	// Fjern eventuelle tidligere cachede resultater.
-    	await cache.KeyDeleteAsync(key);
+    await cache.KeyDeleteAsync(key);
 
-    	try
-    	{
-        	Console.WriteLine("\nTest af tomme søgeresultater");
+    try
+    {
+        Console.WriteLine("\nTest B - Tomt søgeresultat");
 
-        	// Første søgning skal kalde MongoDB.
-        	var firstResult = await cachedSearch.Fetch(request);
+        Console.WriteLine("\nFørste søgning:");
 
-        	var firstPassed =
-            	firstResult.Count == 0 &&
-            	source.Calls == 1;
+        var firstResult = await ExecuteSearch(
+            cachedSearch, source, request);
 
-       	 Console.WriteLine($"Første søgning: {firstPassed}");
+        var firstPassed =
+            firstResult.Count == 0 &&
+            source.Calls == 1;
 
-        	// Anden søgning skal hente resultatet fra Redis.
-        	var secondResult = await cachedSearch.Fetch(request);
+        Console.WriteLine($"Passed: {firstPassed}");
 
-        	var secondPassed =
-            	secondResult.Count == 0 &&
-            	source.Calls == 1;
+        Console.WriteLine("\nAnden søgning:");
 
-       	 Console.WriteLine($"Anden søgning: {secondPassed}");
-    	}
-    	finally
-    	{
-        	// Fjern testdata fra Redis.
-        	await cache.KeyDeleteAsync(key);
-   		}
-	}	
+        var secondResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var secondPassed =
+            secondResult.Count == 0 &&
+            source.Calls == 1;
+
+        Console.WriteLine($"Passed: {secondPassed}");
+
+        Console.WriteLine(
+            $"\nTest B bestået: {firstPassed && secondPassed}");
+    }
+    finally
+    {
+        await cache.KeyDeleteAsync(key);
+    }
+}
+private static async Task<List<Journey>> ExecuteSearch(
+    CachedJourneySearch cachedSearch,
+    MongoJourneySearch source,
+    SearchRequest request)
+{						
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);				
+
+    var callsBefore = source.Calls;
+
+    var stopwatch = Stopwatch.StartNew();
+
+    var result = await cachedSearch.Fetch(request);
+
+    stopwatch.Stop();
+
+    var mongoCalls = source.Calls - callsBefore;
+
+    var dataSource = mongoCalls > 0 ? "MongoDB" : "Redis";
+
+    var tripIds = string.Join(", ", result.Select(j => j.TripId));
+
+    Console.WriteLine($"Cache key: {key}");
+    Console.WriteLine($"Data source: {dataSource}");
+    Console.WriteLine($"Trip IDs: [{tripIds}]");
+    Console.WriteLine($"MongoDB calls: {mongoCalls}");
+    Console.WriteLine($"Elapsed time: {stopwatch.ElapsedMilliseconds} ms");
+
+    return result;
+}	
+public static async Task TestRepeatSearch(IDatabase cache)
+{
+    var source = new MongoJourneySearch();
+
+    var cachedSearch = new CachedJourneySearch(
+        source, cache, TimeSpan.FromSeconds(20));
+
+    var request = new SearchRequest(
+        "CPH",
+        "STOP-NORREPORT",
+        "STOP-AIRPORT",
+        DateTimeOffset.Parse("2026-10-02T06:00:00Z"),
+        DateTimeOffset.Parse("2026-10-02T07:00:00Z"));
+
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
+
+    await cache.KeyDeleteAsync(key);
+
+    try
+    {
+        Console.WriteLine("\nTest A - Gentaget søgning");
+
+        Console.WriteLine("\nFørste søgning:");
+
+        var firstResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var firstPassed =
+            source.Calls == 1 &&
+            firstResult.Count == 1 &&
+            firstResult[0].TripId == "LAB05-T-OK";
+
+        Console.WriteLine($"Passed: {firstPassed}");
+
+        Console.WriteLine("\nAnden søgning:");
+
+        var secondResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var secondPassed =
+            source.Calls == 1 &&
+            firstResult.SequenceEqual(secondResult);
+
+        Console.WriteLine($"Passed: {secondPassed}");
+
+        Console.WriteLine(
+            $"\nTest A bestået: {firstPassed && secondPassed}");
+    }
+    finally
+    {
+        await cache.KeyDeleteAsync(key);
+    }
+}
+public static async Task TestExpiredResult(IDatabase cache)
+{
+    var source = new MongoJourneySearch();
+
+    var cachedSearch = new CachedJourneySearch(
+        source, cache, TimeSpan.FromSeconds(20));
+
+    var request = new SearchRequest(
+        "CPH",
+        "STOP-NORREPORT",
+        "STOP-AIRPORT",
+        DateTimeOffset.Parse("2026-10-02T06:00:00Z"),
+        DateTimeOffset.Parse("2026-10-02T07:00:00Z"));
+
+    var key = CacheKey.Build(
+        request.CityId,
+        request.FromStopId,
+        request.ToStopId,
+        request.Start,
+        request.End);
+
+    await cache.KeyDeleteAsync(key);
+
+    try
+    {
+        Console.WriteLine("\nTest C - Udløb af cache");
+
+        Console.WriteLine("\nFørste søgning:");
+
+        var firstResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var firstPassed =
+            source.Calls == 1 &&
+            firstResult.Count == 1 &&
+            firstResult[0].TripId == "LAB05-T-OK";
+
+        Console.WriteLine($"Passed: {firstPassed}");
+
+        // Reducerer TTL til ét sekund.
+        var expirySet = await cache.KeyExpireAsync(
+            key, TimeSpan.FromSeconds(1));
+
+        Console.WriteLine($"\nTTL ændret: {expirySet}");
+
+        // Venter på, at cache key udløber.
+        var timeout = Stopwatch.StartNew();
+
+        while (await cache.KeyExistsAsync(key))
+        {
+            if (timeout.ElapsedMilliseconds >= 5000)
+                throw new TimeoutException("Cache key did not expire");
+
+            await Task.Delay(100);
+        }
+
+        Console.WriteLine("Cache key er udløbet");
+
+        Console.WriteLine("\nAnden søgning:");
+
+        var secondResult = await ExecuteSearch(
+            cachedSearch, source, request);
+
+        var secondPassed =
+            source.Calls == 2 &&
+            firstResult.SequenceEqual(secondResult);
+
+        Console.WriteLine($"Passed: {secondPassed}");
+
+        // Kontrollerer, at resultatet er cachet igen med TTL.
+        var ttl = await cache.KeyTimeToLiveAsync(key);
+
+        var ttlPassed =
+            ttl.HasValue &&
+            ttl.Value.TotalSeconds > 0 &&
+            ttl.Value.TotalSeconds <= 20;
+
+        Console.WriteLine($"Ny TTL: {ttl?.TotalSeconds} sekunder");
+        Console.WriteLine($"TTL test bestået: {ttlPassed}");
+
+        Console.WriteLine(
+            $"\nTest C bestået: " +
+            $"{firstPassed && expirySet && secondPassed && ttlPassed}");
+    }
+    finally
+    {
+        await cache.KeyDeleteAsync(key);
+    }
+}
 
 }

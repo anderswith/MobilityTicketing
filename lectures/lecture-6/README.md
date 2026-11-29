@@ -45,6 +45,27 @@ docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
 | `-1` | Nøglen eksisterer uden udløbstid. |
 | `-2` | Nøglen eksisterer ikke. |
 
+### funktionstabel
+| `ConfigurationOptions.Parse()` | Opretter Redis-konfiguration ud fra en forbindelsesstreng. |
+| `ConnectionMultiplexer.ConnectAsync()` | Etablerer en asynkron forbindelse til Redis. |
+| `GetDatabase()` | Returnerer et interface til Redis-databasen. |
+| `StringGetAsync()` | Henter en værdi fra Redis ud fra en nøgle. |
+| `StringSetAsync()` | Gemmer en værdi i Redis med mulighed for at angive TTL. |
+| `KeyDeleteAsync()` | Sletter en nøgle fra Redis. |
+| `HasValue` | Property, der angiver, om en Redis-værdi er hverken null eller tom. |
+| `JsonSerializer.Serialize()` | Konverterer et objekt til JSON. |
+| `JsonSerializer.Deserialize()` | Konverterer JSON til et C#-objekt. |
+| `JsonRequired` | Attribut, der kræver, at en property findes ved JSON-deserialisering. |
+| `DateTimeOffset.UtcNow` | Returnerer det aktuelle tidspunkt i UTC. |
+| `TimeSpan.FromSeconds()` | Opretter et tidsinterval angivet i sekunder. |
+| `All()` | Kontrollerer, om alle elementer i en collection opfylder en betingelse. |
+| `Stopwatch.StartNew()` | Opretter og starter en tidsmåling. |
+| `Stopwatch.Stop()` | Stopper en tidsmåling. |
+| `ElapsedMilliseconds` | Returnerer den forløbne tid i millisekunder. |
+| `EXPIRE` | Udløb | Ændrer en eksisterende nøgles resterende levetid angivet i sekunder. |
+| `EXISTS` | Læsning | Kontrollerer, om en eller flere nøgler eksisterer. |
+| `PTTL` | Læsning | Returnerer en nøgles resterende levetid i millisekunder. Returnerer -1 uden udløbstid og -2, hvis nøglen ikke eksisterer. |
+
 ## Opgave 1 – Start Redis
 
 Redis blev startet via Docker Compose og verificeret med
@@ -950,20 +971,591 @@ rapporteres en søgefejl frem for et tomt søgeresultat.
 
 Alle gennemførte funktionelle tests er bestået.
 
-### funktionstabel
-| `ConfigurationOptions.Parse()` | Opretter Redis-konfiguration ud fra en forbindelsesstreng. |
-| `ConnectionMultiplexer.ConnectAsync()` | Etablerer en asynkron forbindelse til Redis. |
-| `GetDatabase()` | Returnerer et interface til Redis-databasen. |
-| `StringGetAsync()` | Henter en værdi fra Redis ud fra en nøgle. |
-| `StringSetAsync()` | Gemmer en værdi i Redis med mulighed for at angive TTL. |
-| `KeyDeleteAsync()` | Sletter en nøgle fra Redis. |
-| `HasValue` | Property, der angiver, om en Redis-værdi er hverken null eller tom. |
-| `JsonSerializer.Serialize()` | Konverterer et objekt til JSON. |
-| `JsonSerializer.Deserialize()` | Konverterer JSON til et C#-objekt. |
-| `JsonRequired` | Attribut, der kræver, at en property findes ved JSON-deserialisering. |
-| `DateTimeOffset.UtcNow` | Returnerer det aktuelle tidspunkt i UTC. |
-| `TimeSpan.FromSeconds()` | Opretter et tidsinterval angivet i sekunder. |
-| `All()` | Kontrollerer, om alle elementer i en collection opfylder en betingelse. |
-| `Stopwatch.StartNew()` | Opretter og starter en tidsmåling. |
-| `Stopwatch.Stop()` | Stopper en tidsmåling. |
-| `ElapsedMilliseconds` | Returnerer den forløbne tid i millisekunder. |
+## Opgave 4 – Test af cachede rejsesøgninger
+
+### Formål
+
+Formålet med opgaven er at verificere funktionaliteten af
+Cache-Aside-implementeringen fra opgave 3.
+
+Følgende scenarier testes:
+
+- Test A: Gentagne søgninger.
+- Test B: Caching af tomme søgeresultater.
+- Test C: Udløb af cachede værdier.
+- Test D: Håndtering af ugyldige cachede værdier.
+
+Testene er implementeret som automatiserede integrationstests
+i C# frem for manuelle Redis CLI-kommandoer.
+
+### Implementering
+
+Den eksisterende CachedJourneySearchTests.cs fra opgave 3
+er blevet udvidet med følgende metoder:
+
+| Metode | Formål |
+|---|---|
+| ExecuteSearch() | Udfører en søgning og registrerer testoplysninger. |
+| TestRepeatSearch() | Tester gentagne søgninger. |
+| TestEmptyResult() | Tester caching af tomme søgeresultater. |
+| TestExpiredResult() | Tester udløb og fornyelse af cachede værdier. |
+| Run() | Tester håndtering og erstatning af ugyldige cachede værdier. |
+
+ExecuteSearch() er en fælles hjælpefunktion, som registrerer:
+
+- Cache key.
+- Datakilde.
+- Returnerede trip IDs.
+- Antal MongoDB-kald.
+- Søgetid i millisekunder.
+
+Antallet af MongoDB-kald beregnes som differencen mellem
+antallet af kald før og efter den enkelte søgning.
+
+Datakilden bestemmes ud fra, om søgningen har foretaget
+et MongoDB-kald.
+
+Stopwatch anvendes til at måle tiden for den enkelte søgning.
+
+Den eksisterende Cache-Aside-implementering og MongoDB-søgning
+er ikke ændret i denne opgave.
+
+### Anvendte cache keys
+
+Morgensøgning mellem 06:00 og 07:00 UTC:
+
+```text
+search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+```
+
+Aftensøgning mellem 18:00 og 19:00 UTC:
+
+```text
+search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T18%3A00%3A00.0000000Z:2026-10-02T19%3A00%3A00.0000000Z
+```
+
+Begge søgninger anvender følgende parametre:
+
+| Parameter | Værdi |
+|---|---|
+| CityId | CPH |
+| FromStopId | STOP-NORREPORT |
+| ToStopId | STOP-AIRPORT |
+| Dato | 2026-10-02 |
+| Cache TTL | 20 sekunder |
+
+Morgensøgningen forventes at returnere LAB05-T-OK,
+mens aftensøgningen forventes at returnere en tom liste.
+
+---
+
+### Forberedelse af testmiljø
+
+Alle terminalkommandoer udføres fra lecture-6-mappen.
+
+Start Docker-containerne:
+
+```powershell
+docker compose up -d
+```
+
+Kontrollér, at containerne kører:
+
+```powershell
+docker compose ps
+```
+
+Kontrollér Redis-forbindelsen:
+
+```powershell
+docker compose exec -T redis redis-cli PING
+```
+
+Forventet resultat:
+
+```text
+PONG
+```
+
+Testene forudsætter, at MongoDB indeholder testdata
+fra lecture 5.
+
+Hvis testdata mangler, kan de gendannes med:
+
+```powershell
+docker compose exec -T mongo mongosh --quiet --file /scripts/lecture05/reset.js
+```
+
+Reset-scriptet bør kun anvendes i det isolerede testmiljø.
+
+Testene aktiveres individuelt nederst i Program.cs.
+
+Den almindelige rejsesøgning i Program.cs kan forblive aktiv,
+da hver test opretter sin egen MongoJourneySearch-instans
+med en separat tæller for MongoDB-kald.
+
+Den almindelige søgning udskrives derfor inden testresultaterne,
+men indgår ikke i testenes registrerede antal MongoDB-kald
+eller søgetider.
+
+---
+
+### Test A – Gentaget søgning
+
+Formålet er at verificere, at en gentaget søgning returnerer
+det samme resultat fra Redis uden yderligere MongoDB-kald.
+
+#### Udførelse
+
+Aktivér TestRepeatSearch() nederst i Program.cs,
+og udkommentér de øvrige testkald:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.Run(cache);
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+
+await CachedJourneySearchTests.TestRepeatSearch(cache);
+```
+
+Kør applikationen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Testmetoden udfører automatisk følgende:
+
+1. Genererer morgensøgningens komplette cache key.
+2. Sletter den specifikke cache key med KeyDeleteAsync().
+3. Udfører morgensøgningen.
+4. Kontrollerer, at MongoDB kaldes præcis én gang.
+5. Kontrollerer, at LAB05-T-OK returneres.
+6. Gentager søgningen umiddelbart efter første søgning.
+7. Kontrollerer, at der ikke foretages yderligere MongoDB-kald.
+8. Sammenligner søgeresultaterne med SequenceEqual().
+9. Sletter cache key efter afslutning af testen.
+
+SequenceEqual() anvendes til at kontrollere, at begge
+søgeresultater indeholder identiske journey-objekter
+i samme rækkefølge.
+
+#### Testresultater
+
+Anvendt cache key: Morgensøgningens cache key.
+
+| Kontrol | Første søgning | Anden søgning |
+|---|---|---|
+| Cache-status | miss | hit |
+| Datakilde | MongoDB | Redis |
+| Trip IDs | LAB05-T-OK | LAB05-T-OK |
+| MongoDB-kald | 1 | 0 |
+| Søgetid | 2 ms | 6 ms |
+| Passed | True | True |
+
+Faktisk afsluttende terminaloutput:
+
+```text
+Test A bestået: True
+```
+
+Testen er bestået, da begge søgninger returnerer identiske
+resultater, og den anden søgning ikke foretager yderligere
+MongoDB-kald.
+
+Udkommentér testkaldet efter testen:
+
+```csharp
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+```
+
+---
+
+### Test B – Caching af tomme søgeresultater
+
+Formålet er at verificere, at tomme søgeresultater også
+gemmes i Redis.
+
+Dette kaldes negative caching og reducerer antallet af
+unødvendige databasekald ved gentagne søgninger, hvor
+der ikke findes nogen afgange.
+
+#### Udførelse
+
+Aktivér TestEmptyResult() nederst i Program.cs,
+og udkommentér de øvrige testkald:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.Run(cache);
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+
+await CachedJourneySearchTests.TestEmptyResult(cache);
+```
+
+Kør applikationen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Testmetoden udfører automatisk følgende:
+
+1. Genererer aftensøgningens komplette cache key.
+2. Sletter et eventuelt tidligere cachet resultat.
+3. Udfører aftensøgningen mellem 18:00 og 19:00 UTC.
+4. Kontrollerer, at MongoDB returnerer en tom liste.
+5. Kontrollerer, at der er foretaget ét MongoDB-kald.
+6. Gentager den samme søgning.
+7. Kontrollerer, at Redis returnerer en tom liste.
+8. Kontrollerer, at der ikke foretages yderligere MongoDB-kald.
+9. Sletter cache key efter afslutning af testen.
+
+#### Testresultater
+
+Anvendt cache key: Aftensøgningens cache key.
+
+| Kontrol | Første søgning | Anden søgning |
+|---|---|---|
+| Cache-status | miss | hit |
+| Datakilde | MongoDB | Redis |
+| Trip IDs | [] | [] |
+| MongoDB-kald | 1 | 0 |
+| Søgetid | 2 ms | 4 ms |
+| Passed | True | True |
+
+Faktisk afsluttende terminaloutput:
+
+```text
+Test B bestået: True
+```
+
+Testen er bestået, da det tomme søgeresultat returneres
+fra Redis ved anden søgning uden yderligere MongoDB-kald.
+
+Udkommentér testkaldet efter testen:
+
+```csharp
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+```
+
+---
+
+### Test C – Udløb af cachede værdier
+
+Formålet er at verificere, at applikationen henter et nyt
+resultat fra MongoDB, når en cache key udløber.
+
+Det kontrolleres desuden, at det nye resultat gemmes
+med en ny TTL.
+
+#### Udførelse
+
+Aktivér TestExpiredResult() nederst i Program.cs,
+og udkommentér de øvrige testkald:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.Run(cache);
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+
+await CachedJourneySearchTests.TestExpiredResult(cache);
+```
+
+Kør applikationen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Testmetoden udfører automatisk følgende:
+
+1. Genererer morgensøgningens komplette cache key.
+2. Sletter et eventuelt tidligere cachet resultat.
+3. Udfører morgensøgningen.
+4. Kontrollerer, at MongoDB returnerer LAB05-T-OK.
+5. Ændrer cache key's TTL til ét sekund med KeyExpireAsync().
+6. Kontrollerer hvert 100. millisekund, om nøglen eksisterer.
+7. Fortsætter, når nøglen er udløbet.
+8. Gentager morgensøgningen.
+9. Kontrollerer, at MongoDB bliver kaldt igen.
+10. Kontrollerer, at søgeresultaterne er identiske.
+11. Kontrollerer, at resultatet er gemt med en ny TTL.
+12. Sletter cache key efter afslutning af testen.
+
+KeyExistsAsync() anvendes til at kontrollere, om nøglen
+er udløbet, frem for manuelt at kontrollere, om Redis CLI's
+TTL-kommando returnerer -2.
+
+Task.Delay(100) anvendes mellem kontrollerne for at undgå
+kontinuerlige forespørgsler til Redis.
+
+Der er tilføjet en timeout på fem sekunder for venteløkken,
+så testen ikke fortsætter uendeligt, hvis nøglen mod
+forventning ikke udløber.
+
+#### Testresultater
+
+Anvendt cache key: Morgensøgningens cache key.
+
+| Kontrol | Første søgning | Anden søgning |
+|---|---|---|
+| Cache-status | miss | miss |
+| Datakilde | MongoDB | MongoDB |
+| Trip IDs | LAB05-T-OK | LAB05-T-OK |
+| MongoDB-kald | 1 | 1 |
+| Søgetid | 2 ms | 2 ms |
+| Passed | True | True |
+
+| TTL-kontrol | Resultat |
+|---|---|
+| TTL ændret til ét sekund | True |
+| Cache key udløbet | Ja |
+| Ny TTL | 19,998 sekunder |
+| TTL test bestået | True |
+| Samlede MongoDB-kald | 2 |
+
+Faktisk terminaloutput fra TTL-kontrollen:
+
+```text
+TTL ændret: True
+Cache key er udløbet
+```
+
+Efter anden søgning:
+
+```text
+Ny TTL: 19,998 sekunder
+TTL test bestået: True
+
+Test C bestået: True
+```
+
+Testen er bestået, da MongoDB bliver kaldt igen efter
+udløb af det cachede resultat.
+
+Den nye TTL på 19,998 sekunder stemmer overens med,
+at resultatet er blevet gemt igen med den konfigurerede
+levetid på 20 sekunder.
+
+Udkommentér testkaldet efter testen:
+
+```csharp
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+```
+
+---
+
+### Test D – Ugyldige cachede værdier
+
+Formålet er at verificere, at applikationen identificerer
+ugyldige cachede værdier, henter det korrekte resultat
+fra MongoDB og erstatter den ugyldige værdi i Redis.
+
+Den eksisterende Run()-metode fra opgave 3 er blevet
+udvidet med registrering af testoplysninger, kontrol af
+manglende items samt kontrol af den erstattede cacheværdi
+og dens TTL.
+
+#### Udførelse
+
+Aktivér Run() nederst i Program.cs,
+og udkommentér de øvrige testkald:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+
+await CachedJourneySearchTests.Run(cache);
+```
+
+Kør applikationen:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+```
+
+Testmetoden indsætter følgende ugyldige værdier:
+
+| Test | Ugyldig værdi |
+|---|---|
+| Invalid JSON | not-json |
+| Invalid schema version | JSON med schemaVersion 1 |
+| Missing items | JSON uden items-property |
+| Missing timestamp | JSON uden cachedAtUtc-property |
+| Invalid journey | Journey-objekt med manglende obligatoriske properties |
+
+De sidste to scenarier er ekstra tests, som er bevaret
+fra opgave 3.
+
+For hvert scenarie udføres automatisk følgende:
+
+1. Indsætter den ugyldige værdi med en TTL på 20 sekunder.
+2. Registrerer antallet af MongoDB-kald før søgningen.
+3. Udfører morgensøgningen.
+4. Kontrollerer, at MongoDB bliver kaldt præcis én gang.
+5. Kontrollerer, at LAB05-T-OK returneres.
+6. Henter den erstattede værdi direkte fra Redis.
+7. Deserialiserer den erstattede værdi.
+8. Kontrollerer schemaVersion og cachedAtUtc.
+9. Sammenligner cachede items med MongoDB-resultatet.
+10. Kontrollerer, at den erstattede værdi har en gyldig TTL.
+11. Udskriver, om testen er bestået.
+
+Efter afslutning slettes den anvendte cache key
+automatisk gennem en finally-blok.
+
+#### Testresultater
+
+Alle fem tests anvender morgensøgningens cache key.
+
+| Test | Cache-status | Datakilde | Trip IDs | MongoDB-kald | Søgetid |
+|---|---|---|---|---|---|
+| Invalid JSON | invalid, miss | MongoDB | LAB05-T-OK | 1 | 6 ms |
+| Invalid schema version | invalid, miss | MongoDB | LAB05-T-OK | 1 | 3 ms |
+| Missing items | invalid, miss | MongoDB | LAB05-T-OK | 1 | 2 ms |
+| Missing timestamp | invalid, miss | MongoDB | LAB05-T-OK | 1 | 3 ms |
+| Invalid journey | invalid, miss | MongoDB | LAB05-T-OK | 1 | 2 ms |
+
+#### Kontrol af erstattede cacheværdier
+
+| Test | Search passed | Cache repaired | Ny TTL | Passed |
+|---|---|---|---|---|
+| Invalid JSON | True | True | 19,993 s | True |
+| Invalid schema version | True | True | 19,998 s | True |
+| Missing items | True | True | 19,999 s | True |
+| Missing timestamp | True | True | 19,999 s | True |
+| Invalid journey | True | True | 19,999 s | True |
+
+Eksempel på faktisk terminaloutput fra Missing items:
+
+```text
+Test: Missing items
+invalid
+miss
+Cache key: search:LAB06:v2:CPH:STOP-NORREPORT:STOP-AIRPORT:2026-10-02T06%3A00%3A00.0000000Z:2026-10-02T07%3A00%3A00.0000000Z
+Data source: MongoDB
+Trip IDs: [LAB05-T-OK]
+MongoDB calls: 1
+Elapsed time: 2 ms
+Search passed: True
+Cache repaired: True
+New TTL: 19,999 seconds
+Passed: True
+```
+
+Faktisk afsluttende terminaloutput:
+
+```text
+Test D bestået: True
+```
+
+Alle fem tests er bestået.
+
+Logbeskeden invalid er verificeret visuelt gennem
+terminaloutputtet.
+
+Søgeresultater, MongoDB-kald, erstattede cacheværdier
+og TTL er kontrolleret automatisk i testkoden.
+
+Udkommentér testkaldet efter testen:
+
+```csharp
+// await CachedJourneySearchTests.Run(cache);
+```
+
+---
+
+### Samlede testresultater
+
+| Test | Scenarie | MongoDB-kald | Status |
+|---|---|---|---|
+| A | Gentaget søgning | 1 | Bestået |
+| B | Tomt søgeresultat | 1 | Bestået |
+| C | Udløb af cache | 2 | Bestået |
+| D | Fem ugyldige cacheværdier | 5 | Bestået |
+| Samlet | 11 søgninger | 9 | Bestået |
+
+MongoDB-kald fra den almindelige søgning i Program.cs
+indgår ikke i ovenstående testresultater.
+
+### Analyse af søgetider
+
+| Test | Cache miss | Cache hit |
+|---|---|---|
+| A – Gentaget søgning | 2 ms | 6 ms |
+| B – Tomt søgeresultat | 2 ms | 4 ms |
+| C – Udløb af cache | 2 ms og 2 ms | Ikke relevant |
+| D – Ugyldige cacheværdier | 2-6 ms | Ikke relevant |
+
+Test A og B viser, at Redis i disse målinger har en
+længere søgetid end MongoDB.
+
+Testmiljøet indeholder dog et meget lille datasæt,
+og den almindelige søgning i Program.cs udføres
+inden integrationstestene.
+
+MongoDB kan derfor allerede være opvarmet, når
+integrationstestene udføres.
+
+Tidsmålingerne er enkeltstående målinger og kan ikke
+anvendes til at konkludere, hvilken database der
+generelt er hurtigst.
+
+Den primære gevinst i disse tests er reduktionen
+af antallet af MongoDB-kald ved gentagne søgninger.
+
+Tidsmålingerne omfatter CachedJourneySearch.Fetch(),
+men ikke testens klargøring, oprydning, ventetid på
+udløb eller efterfølgende validering af cacheværdier.
+
+---
+
+### Oprydning efter test
+
+Alle testmetoder sletter deres anvendte cache key
+gennem en finally-blok.
+
+Dette sikrer, at testene ved normal afslutning eller
+håndterbare exceptions ikke efterlader cachede værdier,
+som kan påvirke efterfølgende tests.
+
+Kun de specifikke cache keys, som anvendes af testene,
+slettes. Øvrige værdier i Redis påvirkes ikke.
+
+Kontrollér, at alle testkald i Program.cs er udkommenteret:
+
+```csharp
+// CacheKeyTests.Run();
+// await CachedJourneySearchTests.Run(cache);
+// await CachedJourneySearchTests.TestRepeatSearch(cache);
+// await CachedJourneySearchTests.TestEmptyResult(cache);
+// await CachedJourneySearchTests.TestExpiredResult(cache);
+```
+
+Applikationen kan nu igen anvendes til almindelige
+rejsesøgninger med caching.
+
+### Konklusion
+
+Alle fire krævede testscenarier er gennemført og bestået.
+
+Testene verificerer, at:
+
+- Gentagne søgninger kan returneres fra Redis.
+- Identiske søgeresultater returneres fra MongoDB og Redis.
+- Tomme søgeresultater caches korrekt.
+- Udløbne cachede værdier medfører et nyt MongoDB-kald.
+- Nye søgeresultater gemmes med en ny TTL.
+- Ugyldige cachede værdier identificeres.
+- Ugyldige cachede værdier erstattes med gyldige resultater.
+
+Automatiseringen gør testene reproducerbare og reducerer
+behovet for manuel indsættelse, sletning og ændring af
+cachede værdier gennem Redis CLI.
+

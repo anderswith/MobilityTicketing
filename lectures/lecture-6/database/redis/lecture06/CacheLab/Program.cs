@@ -46,7 +46,12 @@ var stopwatch = Stopwatch.StartNew();
         Console.WriteLine($"Elapsed time: {stopwatch.ElapsedMilliseconds} ms");
     }
 // Next: replace the direct Fetch call with your cached search.
-CacheKeyTests.Run();
-// Tests
+
+// Tests - fjern udkommenterede linjer for at køre dem
+//CacheKeyTests.Run();
 //await CachedJourneySearchTests.Run(cache);
 //await CachedJourneySearchTests.TestEmptyResult(cache);
+//await CachedJourneySearchTests.TestRepeatSearch(cache);
+//await CachedJourneySearchTests.TestEmptyResult(cache);
+//await CachedJourneySearchTests.TestExpiredResult(cache);
+await CachedJourneySearchTests.Run(cache);
