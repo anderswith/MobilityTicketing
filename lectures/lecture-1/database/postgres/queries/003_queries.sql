@@ -1,4 +1,7 @@
 -- Query 1: upcoming trips
+    
+-- \set route_id 'LINE-M2'
+-- \set after_utc '2026-09-28 07:00:00+00'
 select
     t.id,
     t.scheduled_departure_utc,
@@ -9,7 +12,9 @@ where t.route_id = :'route_id'
 order by t.scheduled_departure_utc
 limit 20;
 
+
 -- Query 2: ordered route stops
+-- \set route_id 'LINE-M2'
 select
     rs.stop_sequence,
     s.id as stop_id,
@@ -21,12 +26,13 @@ where rs.route_id = :'route_id'
 order by rs.stop_sequence;
 
 -- Query 3: routes and trip count, including routes with zero trips
+-- \set service_date '2026-09-28'
 select
     r.id,
     r.short_name,
     count(t.id) as trip_count
 from routes r
-left join trips t
+   left join trips t
     on t.route_id = r.id
    and t.service_date = :'service_date'::date
 group by r.id, r.short_name
