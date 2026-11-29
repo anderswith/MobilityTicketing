@@ -89,3 +89,81 @@ PostgreSQLs eksterne port blev ændret til 5433 og MongoDBs
 til 27018 for at undgå portkonflikter med Lecture 5.
 MongoDBs connection string blev tilpasset tilsvarende.
 Den øvrige C#-starterkode er uændret.
+
+## Opgave 2 – Choose a cache key
+
+### Mangelfuld cache key
+
+Følgende cache key blev anvendt med en levetid på 300 sekunder:
+
+`search:LAB06:CPH:STOP-NORREPORT:STOP-AIRPORT`
+
+| Søgning | Tidsinterval (UTC) | Resultat |
+|---|---|---|
+| MongoDB morgensøgning | 06:00-07:00 | LAB05-T-OK |
+| MongoDB aftensøgning | 18:00-19:00 | [] |
+| Redis GET | Ikke specificeret | LAB05-T-OK |
+
+Problemet med denne cache key er, at den ikke indeholder
+søgningens start- og sluttidspunkt.
+
+To søgninger med forskellige tidsintervaller vil derfor
+generere den samme cache key.
+
+Dette kaldes en cache key collision og kan medføre,
+at brugeren modtager et forkert søgeresultat.
+
+## Cache tests
+For at køre testene, skriv:
+
+```powershell
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj 
+```
+### C#-funktioner
+
+| Funktion | Beskrivelse |
+|---|---|
+| `Uri.EscapeDataString()` | Encoder specialtegn, så de ikke forveksles med nøglens separatorer. |
+| `UtcDateTime` | Property, der repræsenterer tidspunktet i UTC. |
+| `ToString("O")` | Formaterer et tidspunkt i et standardiseret round-trip-format. |
+| `CultureInfo.InvariantCulture` | Sikrer kultur-uafhængig formatering. |
+| `string.IsNullOrWhiteSpace()` | Kontrollerer, om en streng er null, tom eller udelukkende består af whitespace. |
+| `DateTimeOffset.Parse()` | Konverterer en tekststreng til et tidspunkt med UTC-offset. |
+| `ArgumentException` | Exception, der anvendes, når et argument til en metode er ugyldigt. |
+
+### Komplet cache key
+
+Der er implementeret en CacheKey-klasse med en Build-metode,
+som genererer en cache key baseret på alle fem søgeparametre
+samt en versionsidentifikator (v2).
+
+Tidspunkter normaliseres til UTC, og alle søgeparametre
+encodes med Uri.EscapeDataString() for at undgå konflikter
+med nøglens separatorer.
+
+### Testresultater
+
+| Test | Forventet resultat | Status |
+|---|---|---|
+| Morgen- og aftensøgning | Forskellige nøgler | Bestået |
+| Omvendt rejseretning | Forskellige nøgler | Bestået |
+| Samme tidspunkt med forskellige UTC-offsets | Identiske nøgler | Bestået |
+| ID'er med kolon | Forskellige nøgler | Bestået |
+| Case-sensitive ID'er | Forskellige nøgler | Bestået |
+| Tomt ID | ArgumentException | Bestået |
+| Sluttidspunkt før starttidspunkt | ArgumentException | Bestået |
+| Identiske start- og sluttidspunkter | ArgumentException | Bestået |
+
+Testene blev kørt med følgende kommando:
+
+dotnet run --project database/redis/lecture06/CacheLab/CacheLab.csproj
+
+### Konklusion
+
+Den oprindelige cache key kunne ikke skelne mellem søgninger
+med forskellige tidsintervaller. Derfor kunne en aftensøgning
+fejlagtigt modtage morgensøgningens resultat.
+
+Den nye cache key løser problemet ved at inkludere alle
+søgeparametre, normalisere tidspunkter til UTC og encode
+separatorer i de enkelte værdier.
