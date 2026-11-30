@@ -52,14 +52,78 @@ Primary key-indekset bevares for at håndhæve entydighed og understøtte opslag
 
 Skriveomkostningerne er vurderet teoretisk og ikke målt. Beslutningen er baseret på den undersøgte departure search og kan ikke nødvendigvis generaliseres til andre forespørgsler.
 
-## Partitioning
+### Opgave 3 – Does partitioning help both reads?
 
-| Read | Plain-table plan | Partitions actually accessed | Same result? |
-| --- | --- | --- | --- |
-| October count | | | |
-| Ticket 100 history | | | |
+#### Test og reproduktion
 
-Would you choose monthly partitions for reporting, ticket support, or monthly retention? Refer to the plans.
+Starterprojektets partitions-kommando anvendes uden ændringer af fixture eller forespørgsler:
+
+```powershell
+docker compose exec -T postgres bash /lab/run.sh partitions > docs/partitioning.txt
+Get-Content docs/partitioning.txt
+```
+
+Execution plans og testresultater: [Partitioning](partitioning.txt).
+
+#### Testresultater
+
+Begge tabellayouts returnerer 40.889 validation events for oktober og 12 validation events for ticket 100. Sammenligningen af ticket history returnerer 0 forskelle. Alle forventede resultater er dermed verificeret.
+
+| Forespørgsel | Layout | Execution Time (ms) | Shared hit / read buffers |
+|---|---|---:|---|
+| October count | Plain | 3,919 | 198 / 0 |
+| October count | Monthly | 4,077 | 261 / 0 |
+| Ticket history | Plain | 4,302 | 771 / 0 |
+| Ticket history | Monthly | 4,381 | 766 / 0 |
+
+#### October count
+
+Den almindelige tabel anvender Index Only Scan gennem validations_plain_pkey. Heap Fetches er 0, da PostgreSQL kan gennemføre forespørgslen uden at hente de underliggende tabelrækker.
+
+Den partitionerede tabel anvender Sequential Scan på validations_oct. Partition Pruning udelukker september og november, da forespørgslens tidsinterval matcher oktober-partitionens grænser.
+
+Selvom Partition Pruning fungerer korrekt, reduceres hverken udførelsestid eller bufferforbrug i den målte plan. Den almindelige tabel har allerede et effektivt indeks til forespørgslen.
+
+#### Ticket 100 history
+
+Den almindelige tabel anvender Sequential Scan efterfulgt af Sort.
+
+Den partitionerede tabel anvender Sequential Scan på alle tre partitioner. Resultaterne samles gennem Append og sorteres efter validated_utc og id.
+
+| Partition | Scannede rækker | Frasorterede | Matches |
+|---|---:|---:|---:|
+| validations_sep | 39.570 | 39.566 | 4 |
+| validations_oct | 40.889 | 40.886 | 3 |
+| validations_nov | 39.541 | 39.536 | 5 |
+| Samlet | 120.000 | 119.988 | 12 |
+
+Partition Pruning kan ikke anvendes, da forespørgslen filtrerer på ticket_id frem for partitioneringskolonnen validated_utc.
+
+Begge layouts scanner derfor alle 120.000 rækker.
+
+#### Valg af partitioneringsstrategi
+
+Månedlig partitionering vælges ikke udelukkende på baggrund af de to undersøgte forespørgsler.
+
+October count drager fordel af Partition Pruning, men den almindelige tabel har allerede et effektivt primary key-indeks. Ticket history opnår ingen reduktion i antallet af scannede rækker.
+
+Et indeks på (ticket_id, validated_utc, id) kunne potentielt optimere ticket history gennem både filtrering og sortering. Dette er ikke implementeret eller testet, da opgaven omhandler sammenligning af de eksisterende layouts.
+
+Hvis operatøren regelmæssigt skal fjerne gamle måneder, bliver månedlig partitionering mere attraktiv.
+
+En hel måned kan fjernes med DROP TABLE på den relevante partition eller frakobles med DETACH PARTITION med henblik på arkivering.
+
+Dette undgår individuel sletning af rækker og den tilhørende oprydning af dead tuples og indeksreferencer.
+
+Månedlig partitionering kan derfor være fordelagtig til Data Lifecycle Management, selvom den ikke giver en målbar læseforbedring i dette eksperiment.
+
+#### Begrænsninger
+
+Der er kun udført én registreret performance-måling pr. forespørgsel og layout. De små forskelle i udførelsestid er derfor ikke tilstrækkelige til at konkludere, at det ene layout generelt er hurtigere.
+
+Alle execution plans viser shared hits og ingen shared reads. Resultaterne beskriver derfor adgang til cachede databaseblokke.
+
+Sletning og frakobling af partitioner er vurderet teoretisk og ikke udført, da starterprojektets testdata skal bevares.
 
 ### Opgave 1 – Baseline
 
@@ -142,4 +206,20 @@ Målingerne er udført efter warm-up i det lokale Docker-miljø. Execution plans
 
 Ingen SQL-filer eller indekser er ændret i denne opgave.
 
-
+#### Opslagstabeller
+| `run.sh partitions` | Kommando | Sammenligner forespørgsler på almindelige og partitionerede tabeller. |
+| `PARTITION BY RANGE` | DDL | Opdeler en tabel i partitioner baseret på værdiintervaller. |
+| `PARTITION OF` | DDL | Opretter en partition tilhørende en partitioneret tabel. |
+| `DROP TABLE` | DDL | Fjerner en tabel eller partition inklusive dens data. |
+| `DETACH PARTITION` | DDL | Frakobler en partition fra dens overordnede tabel uden at slette data. |
+| `VACUUM` | Vedligeholdelse | Gør plads fra døde rækkeversioner genanvendelig og vedligeholder blandt andet visibility map. |
+| Partitioning | Begreb | Opdeling af en logisk tabel i flere fysiske partitioner. |
+| Partition Pruning | Optimering | Udelukker partitioner, som ikke kan indeholde relevante rækker. |
+| Partition Key | Begreb | Kolonne eller udtryk, der bestemmer, hvilken partition en række tilhører. |
+| Index Only Scan | Execution plan | Henter nødvendige værdier fra indekset og kan undgå opslag i tabellen. |
+| Heap Fetches | Execution plan | Antal opslag i tabellen under en Index Only Scan for at kontrollere rækkernes synlighed. |
+| Aggregate | Execution plan | Beregner aggregerede resultater, eksempelvis COUNT. |
+| Append | Execution plan | Samler resultater fra flere underliggende execution plan-noder. |
+| Visibility Map | Begreb | Registrerer blandt andet tabelblokke, hvor alle rækker er synlige for alle transaktioner. |
+| Dead Tuple | Begreb | Forældet rækkeversion, som ikke længere er nødvendig for aktive transaktioner og kan ryddes op. |
+| Data Lifecycle Management | Begreb | Håndtering af datas livscyklus, herunder opbevaring, arkivering og sletning. |
