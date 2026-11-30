@@ -25,6 +25,7 @@
 - Sprungne tests: 0
 
 [Testimplementering – StudentTests.cs](../../../tests/MobilityTicketing.Lecture07.Tests/StudentTests.cs)
+[Afsluttende testresultater – 51 beståede tests](tests/_d877a8b39c32_2026-11-30_18_21_52.trx)
 
 ### Måleresultater
 
