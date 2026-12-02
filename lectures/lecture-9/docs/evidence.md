@@ -103,3 +103,44 @@ overstige kapaciteten.
 Hvis INSERT blev committed i en separat transaktion,
 ville bookingen fortsat eksistere, selvom UPDATE fejlede.
 Derfor skal begge operationer ligge i samme transaktion.
+
+## Task 2 – Conditional update
+
+| Experiment | Isolation level | Session order | Waiting | Error / SQLSTATE | Reserved seats | Bookings |
+|---|---|---|---|---|---|---|
+| A commits | READ COMMITTED | A books, B attempts, A commits, B fails | B waits for A | Trip is not available / P0001 (expected) | 1 (expected) | 1 (expected) |
+| A rolls back | READ COMMITTED | A books, B attempts, A rolls back, B commits | B waits for A | None | 1 | 1 |
+
+### Forklaring
+
+Kapacitetskontrollen foretages direkte i UPDATE-statementet:
+
+```sql
+UPDATE lab09.trips
+SET reserved_seats = reserved_seats + 1
+WHERE id = p_trip_id
+  AND status = 'Scheduled'
+  AND reserved_seats < capacity
+RETURNING id INTO v_trip_id;
+```
+
+En separat SELECT er ikke tilstrækkelig, da en anden
+transaktion kan ændre kapaciteten mellem SELECT og UPDATE.
+
+PostgreSQL anvender automatisk row-level locking ved UPDATE.
+En konkurrerende transaktion skal derfor vente, indtil
+den første transaktion committer eller ruller tilbage.
+
+Ved READ COMMITTED evalueres WHERE-betingelserne igen,
+når den konkurrerende transaktion kan fortsætte.
+
+Hvis UPDATE ikke påvirker nogen rækker, kastes en exception,
+og der oprettes ingen booking.
+
+Et resultat på nul opdaterede rækker fortæller os ikke,
+om afgangen er fuldt booket, aflyst eller ikke eksisterer.
+
+Reservationen og bookingen ligger i samme transaktion,
+hvilket sikrer atomicity.
+
+Varianten er gemt i `sql/variants/02-conditional.sql`.
